@@ -1,0 +1,2206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>NEET 2027 Practice Tracker</title>
+<link rel="manifest" href="manifest.json" />
+<link rel="icon" href="icon-192.png" />
+<link rel="apple-touch-icon" href="icon-192.png" />
+<meta name="theme-color" content="#08090B" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="NEET Tracker" />
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<style>
+  html, body { margin: 0; padding: 0; background: #08090B; overscroll-behavior-y: contain; }
+  #native-fs-btn {
+    position: fixed; top: 14px; right: 14px; z-index: 9999;
+    width: 40px; height: 40px; border-radius: 50%;
+    background: #12151B; border: 1px solid #2A3140; color: #37E6B4;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 17px; cursor: pointer; box-shadow: 0 2px 10px rgba(0,0,0,0.4);
+  }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<button id="native-fs-btn" title="Toggle full screen">⛶</button>
+<script type="text/babel">
+const { useState, useEffect, useRef } = React;
+
+// Storage shim: uses browser localStorage so this works fully offline,
+// with the same async get/set shape used inside Claude artifacts.
+const storage = {
+  async get(key) {
+    const v = window.localStorage.getItem(key);
+    if (v === null) throw new Error("not found");
+    return { key, value: v };
+  },
+  async set(key, value) {
+    window.localStorage.setItem(key, value);
+    return { key, value };
+  }
+};
+
+const TARGET_DATE = new Date(2027, 4, 1); // May 1, 2027 — NEET UG exam window
+const NO_MERCY_START = new Date(2027, 0, 1); // Jan 1, 2027
+const EXAM_DURATION_MS = 3 * 3600000; // 3-hour NEET paper
+const NEET_SUBJECT_QUESTIONS = { Physics: 45, Chemistry: 45, Biology: 90 };
+const NO_MERCY_GOAL_HOURS = 9;
+const STOP_GUARD_MS = 4 * 3600000;
+const TEST_GOAL = 100;
+const REVISION_INTERVALS = [1, 3, 5, 7, 14]; // evidence-based spaced-repetition days
+const IDEAL_HOURS_PER_DAY = 7; // mid-range realistic repeater benchmark
+const DAY_LETTERS = ["S", "M", "T", "W", "T", "F", "S"];
+const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const WEIGHT_RANK = { High: 3, Medium: 2, Low: 1 };
+const WEIGHT_COLOR = { High: "#F0607A", Medium: "#F5A85C", Low: "#4B525F" };
+
+// Chapter weightage tagged from NEET chapter-wise analysis (Human Physiology, Genetics,
+// Ecology, Organic Chemistry, Chemical Bonding, Mechanics/Electrostatics/Optics run heaviest).
+const SYLLABUS = {
+  Physics: [
+    { name: "Physics and Measurement", weight: "Low" }, { name: "Kinematics", weight: "Medium" },
+    { name: "Laws of Motion", weight: "High" }, { name: "Work, Energy and Power", weight: "Medium" },
+    { name: "Rotational Motion", weight: "High" }, { name: "Gravitation", weight: "Medium" },
+    { name: "Properties of Solids and Liquids", weight: "Low" }, { name: "Thermodynamics", weight: "Low" },
+    { name: "Kinetic Theory of Gases", weight: "Low" }, { name: "Oscillations and Waves", weight: "Medium" },
+    { name: "Electrostatics", weight: "High" }, { name: "Current Electricity", weight: "High" },
+    { name: "Magnetic Effects of Current and Magnetism", weight: "High" }, { name: "Electromagnetic Induction & AC", weight: "Medium" },
+    { name: "Electromagnetic Waves", weight: "Low" }, { name: "Optics", weight: "High" },
+    { name: "Dual Nature of Matter and Radiation", weight: "Medium" }, { name: "Atoms and Nuclei", weight: "Medium" },
+    { name: "Electronic Devices", weight: "Medium" }, { name: "Experimental Skills", weight: "Low" },
+  ],
+  Chemistry: [
+    { name: "Some Basic Concepts in Chemistry", weight: "Medium" }, { name: "Atomic Structure", weight: "Medium" },
+    { name: "Chemical Bonding & Molecular Structure", weight: "High" }, { name: "Chemical Thermodynamics", weight: "Medium" },
+    { name: "Solutions", weight: "Medium" }, { name: "Equilibrium", weight: "High" },
+    { name: "Redox Reactions & Electrochemistry", weight: "Medium" }, { name: "Chemical Kinetics", weight: "High" },
+    { name: "Classification of Elements & Periodicity", weight: "Low" }, { name: "p-Block Elements", weight: "Medium" },
+    { name: "d- and f-Block Elements", weight: "Medium" }, { name: "Coordination Compounds", weight: "High" },
+    { name: "Purification & Characterisation of Organic Compounds", weight: "Low" }, { name: "Basic Principles of Organic Chemistry", weight: "High" },
+    { name: "Hydrocarbons", weight: "High" }, { name: "Organic Compounds Containing Halogens", weight: "Low" },
+    { name: "Organic Compounds Containing Oxygen", weight: "High" }, { name: "Organic Compounds Containing Nitrogen", weight: "Medium" },
+    { name: "Biomolecules", weight: "Medium" }, { name: "Practical Chemistry Principles", weight: "Low" },
+  ],
+  Biology: [
+    { name: "Botany: The Living World", weight: "Low" }, { name: "Botany: Biological Classification", weight: "Medium" },
+    { name: "Botany: Plant Kingdom", weight: "Medium" }, { name: "Botany: Morphology of Flowering Plants", weight: "Medium" },
+    { name: "Botany: Anatomy of Flowering Plants", weight: "Low" }, { name: "Botany: Cell — The Unit of Life", weight: "High" },
+    { name: "Botany: Cell Cycle & Cell Division", weight: "High" }, { name: "Botany: Photosynthesis in Higher Plants", weight: "Medium" },
+    { name: "Botany: Respiration in Plants", weight: "Medium" }, { name: "Botany: Plant Growth & Development", weight: "Low" },
+    { name: "Botany: Sexual Reproduction in Flowering Plants", weight: "Medium" }, { name: "Botany: Principles of Inheritance & Variation", weight: "High" },
+    { name: "Botany: Molecular Basis of Inheritance", weight: "High" }, { name: "Botany: Microbes in Human Welfare", weight: "Low" },
+    { name: "Botany: Biotechnology — Principles & Processes", weight: "High" }, { name: "Botany: Biotechnology & its Applications", weight: "High" },
+    { name: "Botany: Organisms & Populations", weight: "High" }, { name: "Botany: Ecosystem", weight: "High" },
+    { name: "Botany: Biodiversity & Conservation", weight: "Medium" },
+    { name: "Zoology: Animal Kingdom", weight: "Medium" }, { name: "Zoology: Structural Organisation in Animals", weight: "Low" },
+    { name: "Zoology: Biomolecules", weight: "Medium" }, { name: "Zoology: Breathing & Exchange of Gases", weight: "High" },
+    { name: "Zoology: Body Fluids & Circulation", weight: "High" }, { name: "Zoology: Excretory Products & Their Elimination", weight: "High" },
+    { name: "Zoology: Locomotion & Movement", weight: "High" }, { name: "Zoology: Neural Control & Coordination", weight: "High" },
+    { name: "Zoology: Chemical Coordination & Integration", weight: "High" }, { name: "Zoology: Human Reproduction", weight: "Medium" },
+    { name: "Zoology: Reproductive Health", weight: "Low" }, { name: "Zoology: Evolution", weight: "High" },
+    { name: "Zoology: Human Health and Diseases", weight: "High" },
+  ],
+};
+const SUBJECTS_BASE = ["Physics", "Chemistry", "Biology", "General"];
+const SUBJECT_COLOR = { Physics: "#6FA8FF", Chemistry: "#F5A85C", Biology: "#37E6B4", General: "#7C8494" };
+const STATUS_ORDER = ["not_started", "running", "completed", "revision"];
+const STATUS_LABEL = { not_started: "Not started", running: "Running", completed: "Completed", revision: "Revision" };
+const STATUS_COLOR = { not_started: "#2A2F38", running: "#6FA8FF", completed: "#37E6B4", revision: "#F5A85C" };
+
+// ---------- helpers ----------
+function pad(n, len = 2) { return String(n).padStart(len, "0"); }
+function nowHHMM() { const d = new Date(); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; }
+function weekdayIndex(dateStr) { return new Date(dateStr + "T00:00:00").getDay(); }
+function formatClock(ms) {
+  const h = Math.floor(ms / 3600000), m = Math.floor((ms % 3600000) / 60000), s = Math.floor((ms % 60000) / 1000), msPart = Math.floor(ms % 1000);
+  return { h: pad(h), m: pad(m), s: pad(s), ms: pad(msPart, 3) };
+}
+function formatDuration(ms) {
+  if (!ms || ms < 0) ms = 0;
+  const totalMin = Math.round(ms / 60000), h = Math.floor(totalMin / 60), m = totalMin % 60;
+  return h <= 0 ? `${m}m` : `${h}h ${m}m`;
+}
+function todayKey() { return new Date().toLocaleDateString("en-CA"); }
+function dateLabel(key) { return new Date(key + "T00:00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }); }
+function addDays(dateStr, n) { const d = new Date(dateStr + "T00:00:00"); d.setDate(d.getDate() + n); return d.toLocaleDateString("en-CA"); }
+function daysBetween(a, b) {
+  const da = typeof a === "string" ? new Date(a + "T00:00:00") : a;
+  const db = typeof b === "string" ? new Date(b + "T00:00:00") : b;
+  return Math.round((db - da) / 86400000);
+}
+function weekKeyOf(dateStr) {
+  const d = new Date(dateStr + "T00:00:00");
+  const day = d.getDay();
+  d.setDate(d.getDate() + ((day === 0 ? -6 : 1) - day));
+  return d.toLocaleDateString("en-CA");
+}
+function monthKeyOf(dateStr) { return dateStr.slice(0, 7); }
+function monthsWeeksDaysBetween(fromDate, toDate) {
+  const days = Math.ceil((toDate - fromDate) / 86400000);
+  const weeks = Math.floor(days / 7);
+  const months = Math.floor(days / 30.44);
+  return { days, weeks, months };
+}
+function monthLabel(key) { const [y, m] = key.split("-"); return new Date(Number(y), Number(m) - 1, 1).toLocaleDateString("en-US", { month: "short", year: "2-digit" }); }
+function dayCounts(logs, restDays, k) { return (logs[k] && logs[k].length > 0) || (restDays && restDays[k]); }
+function computeStreak(logs, restDays) {
+  let d = new Date();
+  let key = d.toLocaleDateString("en-CA");
+  if (!dayCounts(logs, restDays, key)) d.setDate(d.getDate() - 1);
+  let streak = 0;
+  while (true) {
+    key = d.toLocaleDateString("en-CA");
+    if (dayCounts(logs, restDays, key)) { streak++; d.setDate(d.getDate() - 1); } else break;
+  }
+  return streak;
+}
+function computeLongestStreak(logs, restDays) {
+  const allDates = Array.from(new Set([...Object.keys(logs), ...Object.keys(restDays || {})])).filter((d) => dayCounts(logs, restDays, d)).sort();
+  if (allDates.length === 0) return 0;
+  let longest = 1, current = 1;
+  for (let i = 1; i < allDates.length; i++) {
+    if (daysBetween(allDates[i - 1], allDates[i]) === 1) current++; else current = 1;
+    longest = Math.max(longest, current);
+  }
+  return longest;
+}
+function hexToRgb(hex) { const n = parseInt(hex.replace("#", ""), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+function lerpColor(c1, c2, t) { const a = hexToRgb(c1), b = hexToRgb(c2); return `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * t)).join(",")})`; }
+function pulseColorFor(pct) { return pct <= 60 ? lerpColor("#37E6B4", "#F5A85C", pct / 60) : lerpColor("#F5A85C", "#F0607A", (pct - 60) / 40); }
+function pulseDurationFor(pct) { return Math.max(0.55, 2.2 - (Math.min(pct, 100) / 100) * 1.65); }
+function subjectColor(subj, customSubjects) {
+  if (SUBJECT_COLOR[subj]) return SUBJECT_COLOR[subj];
+  const idx = (customSubjects || []).indexOf(subj);
+  if (idx === -1) return "#7C8494";
+  return `hsl(${Math.round((idx * 137.508) % 360)}, 62%, 62%)`;
+}
+function chapterAbbr(name) {
+  const clean = name.replace(/^Botany:\s*/, "").replace(/^Zoology:\s*/, "");
+  const words = clean.split(/[\s,&()-]+/).filter(Boolean);
+  if (words.length === 1) return words[0].slice(0, 3).toUpperCase();
+  return words.slice(0, 2).map((w) => w[0]).join("").toUpperCase();
+}
+function timeBucket(hour) {
+  if (hour >= 5 && hour < 12) return "Morning";
+  if (hour >= 12 && hour < 17) return "Afternoon";
+  if (hour >= 17 && hour < 21) return "Evening";
+  return "Night";
+}
+function vibrate(pattern) { try { navigator.vibrate && navigator.vibrate(pattern); } catch (e) {} }
+function playBeep(freq, duration) {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    const ctx = new Ctx(), osc = ctx.createOscillator(), gain = ctx.createGain();
+    osc.frequency.value = freq;
+    osc.connect(gain); gain.connect(ctx.destination);
+    gain.gain.setValueAtTime(0.09, ctx.currentTime);
+    osc.start();
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + duration / 1000);
+    osc.stop(ctx.currentTime + duration / 1000 + 0.02);
+  } catch (e) {}
+}
+const ECG_POINTS = "0,17 40,17 55,17 62,4 70,30 78,17 95,17 120,17 135,17 142,4 150,30 158,17 175,17 200,17 215,17 222,4 230,30 238,17 255,17 300,17";
+
+// ---------- presentational helpers ----------
+function Icon({ d, active, size = 18 }) {
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={active ? "#37E6B4" : "#5B6270"} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{d}</svg>;
+}
+const ICONS = {
+  dashboard: (a) => <Icon active={a} d={<><rect x="3" y="3" width="7" height="7" rx="1.2" /><rect x="14" y="3" width="7" height="7" rx="1.2" /><rect x="3" y="14" width="7" height="7" rx="1.2" /><rect x="14" y="14" width="7" height="7" rx="1.2" /></>} />,
+  timer: (a) => <Icon active={a} d={<><circle cx="12" cy="13" r="8" /><path d="M12 9v4l2.5 2" /><path d="M9 2h6" /></>} />,
+  exam: (a) => <Icon active={a} d={<><path d="M6 2h9l5 5v15H6z" /><path d="M15 2v5h5" /><path d="M9 13l2 2 4-4" /></>} />,
+  chapters: (a) => <Icon active={a} d={<><path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v17H6.5A2.5 2.5 0 0 0 4 21.5z" /><path d="M4 19.5V4.5" /><path d="M8 7h8M8 11h6" /></>} />,
+  scores: (a) => <Icon active={a} d={<><path d="M4 20V10M11 20V4M18 20v-7" /><path d="M2 20h20" /></>} />,
+  weekly: (a) => <Icon active={a} d={<><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M8 3v4M16 3v4M3 10h18" /></>} />,
+  history: (a) => <Icon active={a} d={<><circle cx="12" cy="13" r="8" /><path d="M12 9v4l2.5 2" /><path d="M4 4l1.5 1.5M20 4l-1.5 1.5" /></>} />,
+};
+function ProgressRing({ pct, color, size = 64, stroke = 6, trackColor = "#1C212B" }) {
+  const r = (size - stroke) / 2, c = 2 * Math.PI * r, offset = c - (Math.min(Math.max(pct, 0), 100) / 100) * c;
+  return (
+    <div style={{ position: "relative", width: size, height: size, display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+      <svg width={size} height={size}>
+        <circle cx={size / 2} cy={size / 2} r={r} stroke={trackColor} strokeWidth={stroke} fill="none" />
+        <circle cx={size / 2} cy={size / 2} r={r} stroke={color} strokeWidth={stroke} fill="none" strokeDasharray={c} strokeDashoffset={offset} strokeLinecap="round" transform={`rotate(-90 ${size / 2} ${size / 2})`} style={{ transition: "stroke-dashoffset 0.6s ease" }} />
+      </svg>
+      <div className="mono" style={{ position: "absolute", fontSize: size * 0.24, fontWeight: 700 }}>{pct}%</div>
+    </div>
+  );
+}
+function EcgWidget({ size = "normal", running, pulseColor, pulseDuration, goalPct }) {
+  const h = size === "big" ? 44 : 34;
+  return (
+    <div className="ecg-wrap">
+      <div className="pulse-ring" style={{ animationDuration: `${pulseDuration * 2}s`, background: pulseColor, opacity: running ? 1 : 0 }} />
+      <div className="ecg-box" style={{ height: h, filter: running ? `drop-shadow(0 0 ${2 + (goalPct / 100) * 9}px ${pulseColor})` : "none" }}>
+        <div className={`ecg-track${running ? " running" : " idle-breathe"}`} style={running ? { animationDuration: `${pulseDuration}s` } : {}}>
+          {[0, 1].map((i) => (
+            <svg key={i} viewBox="0 0 300 34" width="50%" height={h} preserveAspectRatio="none">
+              <polyline points={ECG_POINTS} fill="none" stroke={running ? pulseColor : "#2A2F38"} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+            </svg>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+function LapEditor({ lap, subjects, onSave, onCancel }) {
+  const [subj, setSubj] = useState(lap.subject);
+  const [tag, setTag] = useState(lap.tag);
+  return (
+    <div style={{ display: "flex", gap: "8px", padding: "8px 0", flexWrap: "wrap", alignItems: "center" }}>
+      <select value={subj} onChange={(e) => setSubj(e.target.value)}>{subjects.map((s) => <option key={s} value={s}>{s}</option>)}</select>
+      <input value={tag} onChange={(e) => setTag(e.target.value)} style={{ flex: 1, minWidth: "120px" }} />
+      <button className="btn btn-primary" style={{ padding: "6px 12px", fontSize: "12px" }} onClick={() => onSave(lap.id, subj, tag)}>Save</button>
+      <button className="btn btn-outline" style={{ padding: "6px 12px", fontSize: "12px" }} onClick={onCancel}>Cancel</button>
+    </div>
+  );
+}
+function Stars({ value, onSet, size = 16 }) {
+  return (
+    <div style={{ display: "flex", gap: "3px" }}>
+      {[1, 2, 3, 4, 5].map((n) => (
+        <button key={n} onClick={() => onSet(n === value ? 0 : n)} style={{ background: "none", border: "none", cursor: "pointer", padding: 0, color: n <= value ? "#F5A85C" : "#2A2F38", fontSize: size }}>★</button>
+      ))}
+    </div>
+  );
+}
+
+function App() {
+  const [loaded, setLoaded] = useState(false);
+  const [data, setData] = useState({
+    settings: { dailyGoalHours: 6, nextMockDate: null },
+    logs: {},
+    testScores: [
+      { id: "seed-1", date: "2026-06-21", marks: 318, outOf: 720, notes: "Re-NEET", breakdown: null, percentile: 76 },
+      { id: "seed-2", date: "2026-07-19", marks: 500, outOf: 720, notes: "First full-length mock", breakdown: null, percentile: null },
+      { id: "seed-3", date: "2026-08-02", marks: 577, outOf: 720, notes: "Mock test", breakdown: null, percentile: null },
+    ],
+    syllabus: {},
+    customSubjects: [],
+    restDays: {},
+    reflections: {},
+    schedule: [
+      { id: "seed-b1", label: "Biology — NCERT + diagrams", subject: "Biology", startTime: "06:00", endTime: "08:30", days: [1, 2, 3, 4, 5, 6] },
+      { id: "seed-b2", label: "Physics — problem solving", subject: "Physics", startTime: "09:00", endTime: "11:30", days: [1, 2, 3, 4, 5, 6] },
+      { id: "seed-b3", label: "Chemistry — theory + revision", subject: "Chemistry", startTime: "16:00", endTime: "18:00", days: [1, 2, 3, 4, 5, 6] },
+      { id: "seed-b4", label: "Mock test / PYQs", subject: "General", startTime: "19:00", endTime: "21:00", days: [0, 6] },
+    ],
+    weeklyTargets: { totalHours: 42, bySubject: { Physics: 10, Chemistry: 10, Biology: 20 }, tests: 2, chapters: 5 },
+    scheduleCompletions: {},
+    examTests: [],
+  });
+
+  const [running, setRunning] = useState(false);
+  const [elapsedMs, setElapsedMs] = useState(0);
+  const [laps, setLaps] = useState([]);
+  const [subject, setSubject] = useState("Physics");
+  const [tagText, setTagText] = useState("");
+  const [pendingSession, setPendingSession] = useState(null);
+  const [description, setDescription] = useState("");
+  const [now, setNow] = useState(Date.now());
+  const [historyOpenDate, setHistoryOpenDate] = useState(null);
+  const [goalDraft, setGoalDraft] = useState("6");
+  const [saveError, setSaveError] = useState(false);
+  const [forceLandscape, setForceLandscape] = useState(false);
+  const [isPortrait, setIsPortrait] = useState(typeof window !== "undefined" ? window.innerHeight > window.innerWidth : true);
+  const [guardDismissed, setGuardDismissed] = useState(false);
+  const [focusMode, setFocusMode] = useState(false);
+  const [importMsg, setImportMsg] = useState("");
+  const [scoreDraft, setScoreDraft] = useState({ date: todayKey(), marks: "", outOf: "720", notes: "", physicsMarks: "", chemMarks: "", bioMarks: "", percentile: "" });
+  const [scoreError, setScoreError] = useState("");
+  const [showBreakdownInput, setShowBreakdownInput] = useState(false);
+  const [chaptersOpen, setChaptersOpen] = useState({ Physics: true, Chemistry: false, Biology: false });
+  const [activeTab, setActiveTab] = useState("dashboard");
+  const [editingLapId, setEditingLapId] = useState(null);
+  const [newSubjectInput, setNewSubjectInput] = useState("");
+  const [showAddSubject, setShowAddSubject] = useState(false);
+  const [manageSubjectsOpen, setManageSubjectsOpen] = useState(false);
+  const [renameDrafts, setRenameDrafts] = useState({});
+  const [chapterSearch, setChapterSearch] = useState("");
+  const [chapterModal, setChapterModal] = useState(null);
+  const [confirmModal, setConfirmModal] = useState(null);
+  const [celebrate, setCelebrate] = useState(false);
+  const [toasts, setToasts] = useState([]);
+  const [reflectionDraft, setReflectionDraft] = useState("");
+  const [nextMockDraft, setNextMockDraft] = useState("");
+  const [editingSession, setEditingSession] = useState(null);
+  const [manageScheduleOpen, setManageScheduleOpen] = useState(false);
+  const [editingBlockId, setEditingBlockId] = useState(null);
+  const [weeklyTargetsDraft, setWeeklyTargetsDraft] = useState(null);
+  const [recoveryDraft, setRecoveryDraft] = useState(null);
+  const [recallCheckPrompt, setRecallCheckPrompt] = useState(null);
+  const [revisionPrompt, setRevisionPrompt] = useState(null);
+  const [examRunning, setExamRunning] = useState(false);
+  const [examElapsedMs, setExamElapsedMs] = useState(0);
+  const [examPhase, setExamPhase] = useState("idle"); // idle | running | entry
+  const [examEntry, setExamEntry] = useState(null);
+
+  const startTimeRef = useRef(0);
+  const accumulatedRef = useRef(0);
+  const lastLapTotalRef = useRef(0);
+  const importInputRef = useRef(null);
+  const wakeLockRef = useRef(null);
+  const prevGoalRef = useRef(0);
+  const restoredStartedAtRef = useRef(null); // preserves the true start time of a recovered session
+  const examStartTimeRef = useRef(0);
+  const examAccumulatedRef = useRef(0);
+  const dataRef = useRef(data);
+  const subjectRef = useRef(subject);
+  const tagTextRef = useRef(tagText);
+  const lapsRef = useRef(laps);
+  useEffect(() => { dataRef.current = data; }, [data]);
+  useEffect(() => { subjectRef.current = subject; }, [subject]);
+  useEffect(() => { tagTextRef.current = tagText; }, [tagText]);
+  useEffect(() => { lapsRef.current = laps; }, [laps]);
+
+  function addToast(message, type = "info") {
+    const id = Date.now() + Math.random();
+    setToasts((t) => [...t, { id, message, type }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3200);
+  }
+  function closeConfirm() { setConfirmModal(null); }
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await storage.get("practice-data");
+        if (res && res.value) {
+          const parsed = JSON.parse(res.value);
+          setData({ ...parsed, testScores: parsed.testScores || [], syllabus: parsed.syllabus || {}, customSubjects: parsed.customSubjects || [], restDays: parsed.restDays || {}, reflections: parsed.reflections || {}, schedule: parsed.schedule || [], weeklyTargets: parsed.weeklyTargets || { totalHours: 42, bySubject: {}, tests: 2, chapters: 5 }, scheduleCompletions: parsed.scheduleCompletions || {}, examTests: parsed.examTests || [] });
+          if (parsed.liveDraft && parsed.liveDraft.elapsedMs > 60000) setRecoveryDraft(parsed.liveDraft);
+          setGoalDraft(String(parsed.settings?.dailyGoalHours ?? 6));
+          setReflectionDraft(parsed.reflections?.[todayKey()] || "");
+          setNextMockDraft(parsed.settings?.nextMockDate || "");
+        }
+      } catch (e) {}
+      setLoaded(true);
+    })();
+  }, []);
+
+  useEffect(() => {
+    let id;
+    if (running) id = setInterval(() => setElapsedMs(accumulatedRef.current + (Date.now() - startTimeRef.current)), 47);
+    return () => clearInterval(id);
+  }, [running]);
+
+  useEffect(() => {
+    let id;
+    if (examRunning) {
+      id = setInterval(() => {
+        const el = examAccumulatedRef.current + (Date.now() - examStartTimeRef.current);
+        if (el >= EXAM_DURATION_MS) {
+          setExamElapsedMs(EXAM_DURATION_MS);
+          setExamRunning(false);
+          setExamPhase("entry");
+          vibrate([40, 60, 40, 60, 80]);
+          playBeep(440, 300);
+        } else {
+          setExamElapsedMs(el);
+        }
+      }, 200);
+    }
+    return () => clearInterval(id);
+  }, [examRunning]);
+
+  // Crash/close failsafe: checkpoint the running session every 30s so a dead battery
+  // or accidental close doesn't lose the whole session outright.
+  useEffect(() => {
+    if (!running) return;
+    const id = setInterval(() => {
+      const liveElapsed = accumulatedRef.current + (Date.now() - startTimeRef.current);
+      const startedAt = restoredStartedAtRef.current || new Date(Date.now() - liveElapsed).toISOString();
+      const draft = { startedAt, subject: subjectRef.current, tagText: tagTextRef.current, laps: lapsRef.current, elapsedMs: liveElapsed, lastLapTotal: lastLapTotalRef.current };
+      storage.set("practice-data", JSON.stringify({ ...dataRef.current, liveDraft: draft })).catch(() => {});
+    }, 30000);
+    return () => clearInterval(id);
+  }, [running]);
+
+  useEffect(() => { const id = setInterval(() => setNow(Date.now()), 60000); return () => clearInterval(id); }, []);
+
+  useEffect(() => {
+    function update() { setIsPortrait(window.innerHeight > window.innerWidth); }
+    window.addEventListener("resize", update);
+    window.addEventListener("orientationchange", update);
+    return () => { window.removeEventListener("resize", update); window.removeEventListener("orientationchange", update); };
+  }, []);
+
+  useEffect(() => {
+    async function manage() {
+      try {
+        if (running && "wakeLock" in navigator) wakeLockRef.current = await navigator.wakeLock.request("screen");
+        else if (!running && wakeLockRef.current) { wakeLockRef.current.release().catch(() => {}); wakeLockRef.current = null; }
+      } catch (e) {}
+    }
+    manage();
+    return () => { if (wakeLockRef.current) { wakeLockRef.current.release().catch(() => {}); wakeLockRef.current = null; } };
+  }, [running]);
+
+  useEffect(() => {
+    function onVis() {
+      if (document.visibilityState === "visible" && running && "wakeLock" in navigator && !wakeLockRef.current) {
+        navigator.wakeLock.request("screen").then((wl) => (wakeLockRef.current = wl)).catch(() => {});
+      }
+    }
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, [running]);
+
+  useEffect(() => {
+    function handler(e) { if (running || elapsedMs > 0) { e.preventDefault(); e.returnValue = ""; } }
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, [running, elapsedMs]);
+
+  useEffect(() => {
+    if (!("setAppBadge" in navigator)) return;
+    let count = 0;
+    Object.entries(SYLLABUS).forEach(([subj, chapters]) => chapters.forEach((c) => {
+      const entry = data.syllabus[`${subj}::${c.name}`];
+      if (entry && entry.nextDue && entry.nextDue <= todayKey()) count++;
+    }));
+    if (count > 0) navigator.setAppBadge(count).catch(() => {});
+    else if (navigator.clearAppBadge) navigator.clearAppBadge().catch(() => {});
+  }, [data.syllabus]);
+
+  useEffect(() => {
+    const sessions = data.logs[todayKey()] || [];
+    const savedMs = sessions.reduce((a, s) => a + s.totalMs, 0);
+    const liveMsNow = pendingSession ? 0 : elapsedMs;
+    const totalMs = savedMs + liveMsNow;
+    const goalMsNow = (data.settings?.dailyGoalHours ?? 6) * 3600000;
+    const pct = Math.min(100, Math.round((totalMs / goalMsNow) * 100));
+    if (prevGoalRef.current < 100 && pct >= 100) {
+      setCelebrate(true);
+      vibrate([30, 50, 30, 50, 70]);
+      playBeep(880, 120);
+      setTimeout(() => playBeep(1180, 180), 160);
+      setTimeout(() => setCelebrate(false), 2600);
+    }
+    prevGoalRef.current = pct;
+  }, [elapsedMs, data.logs, data.settings, pendingSession]);
+
+  async function persist(newData) {
+    setData(newData);
+    try { await storage.set("practice-data", JSON.stringify(newData)); setSaveError(false); }
+    catch (e) { setSaveError(true); addToast("Couldn't save — try again.", "error"); }
+  }
+  function exportData() {
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = `neet-practice-backup-${todayKey()}.json`;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
+  function triggerImport() { importInputRef.current?.click(); }
+  function handleImportFile(e) {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async (evt) => {
+      let parsed;
+      try { parsed = JSON.parse(evt.target.result); }
+      catch (err) { setImportMsg(`"${file.name}" isn't valid JSON — pick the .json backup file exported from this app.`); setTimeout(() => setImportMsg(""), 5000); return; }
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) { setImportMsg(`"${file.name}" doesn't look like a backup — expected a JSON object.`); setTimeout(() => setImportMsg(""), 5000); return; }
+      if (!("logs" in parsed)) { setImportMsg(`"${file.name}" is missing study-log data — this doesn't look like a backup from this app.`); setTimeout(() => setImportMsg(""), 5000); return; }
+      await persist({ ...parsed, testScores: parsed.testScores || [], syllabus: parsed.syllabus || {}, customSubjects: parsed.customSubjects || [], restDays: parsed.restDays || {}, reflections: parsed.reflections || {}, schedule: parsed.schedule || [], weeklyTargets: parsed.weeklyTargets || { totalHours: 42, bySubject: {}, tests: 2, chapters: 5 }, scheduleCompletions: parsed.scheduleCompletions || {}, examTests: parsed.examTests || [] });
+      setGoalDraft(String(parsed.settings?.dailyGoalHours ?? 6));
+      setNextMockDraft(parsed.settings?.nextMockDate || "");
+      setReflectionDraft(parsed.reflections?.[todayKey()] || "");
+      setImportMsg(`Backup restored from "${file.name}".`);
+      setTimeout(() => setImportMsg(""), 4500);
+    };
+    reader.readAsText(file);
+    e.target.value = "";
+  }
+
+  function handleStartPause() {
+    if (pendingSession) return;
+    if (running) { accumulatedRef.current = elapsedMs; setRunning(false); vibrate(15); }
+    else { startTimeRef.current = Date.now(); setRunning(true); vibrate(15); playBeep(660, 90); }
+  }
+  function handleLap() {
+    if (!running || pendingSession) return;
+    const total = elapsedMs, split = total - lastLapTotalRef.current;
+    if (split <= 0) return;
+    lastLapTotalRef.current = total;
+    setLaps((prev) => [...prev, { id: `${Date.now()}-${laps.length}`, subject, tag: tagText.trim(), splitMs: split, totalMs: total }]);
+    setTagText("");
+    vibrate(10); playBeep(880, 60);
+  }
+  function requestDeleteLap(id) {
+    setConfirmModal({ title: "Remove this lap?", message: "This can't be undone.", confirmLabel: "Remove", danger: true, onConfirm: () => { deleteLap(id); closeConfirm(); addToast("Lap removed"); } });
+  }
+  function deleteLap(id) {
+    setLaps((prev) => {
+      const idx = prev.findIndex((l) => l.id === id);
+      if (idx === -1) return prev;
+      const newLaps = prev.filter((l) => l.id !== id);
+      if (idx === prev.length - 1) lastLapTotalRef.current = newLaps.length ? newLaps[newLaps.length - 1].totalMs : 0;
+      return newLaps;
+    });
+  }
+  function saveLapEdit(id, newSubject, newTag) {
+    setLaps((prev) => prev.map((l) => (l.id === id ? { ...l, subject: newSubject, tag: newTag } : l)));
+    setEditingLapId(null);
+  }
+  function requestReset() {
+    if (running || pendingSession || elapsedMs <= 0) return;
+    setConfirmModal({ title: "Reset the clock?", message: `This discards ${formatDuration(elapsedMs)} of unsaved time. It won't be logged.`, confirmLabel: "Reset", danger: true, onConfirm: confirmReset });
+  }
+  function confirmReset() {
+    setElapsedMs(0); setLaps([]); accumulatedRef.current = 0; lastLapTotalRef.current = 0;
+    restoredStartedAtRef.current = null;
+    closeConfirm(); vibrate(20);
+    persist({ ...dataRef.current, liveDraft: null });
+  }
+  function handleStop() {
+    if (pendingSession) return;
+    if (elapsedMs <= 0) return;
+    let finalLaps = [...laps];
+    const remainder = elapsedMs - lastLapTotalRef.current;
+    if (remainder > 500) finalLaps.push({ id: `final-${Date.now()}`, subject, tag: tagText.trim() || "Final stretch", splitMs: remainder, totalMs: elapsedMs });
+    if (running) { accumulatedRef.current = elapsedMs; setRunning(false); }
+    const subjectTotals = {};
+    finalLaps.forEach((l) => { subjectTotals[l.subject] = (subjectTotals[l.subject] || 0) + l.splitMs; });
+    // Use the true original start time if this session was recovered after a crash/close —
+    // otherwise Date.now() - elapsedMs correctly re-derives it for a normally-run session.
+    const startedAt = restoredStartedAtRef.current || new Date(Date.now() - elapsedMs).toISOString();
+    setPendingSession({ id: `s-${Date.now()}`, totalMs: elapsedMs, laps: finalLaps, subjectTotals, startedAt });
+    vibrate([10, 40, 10]); playBeep(520, 140);
+  }
+  async function confirmSave() {
+    // Log against the day the session actually started, not the day it happened to be saved —
+    // fixes sessions that cross midnight landing on the wrong date (or making the start day look like a miss).
+    const dateKey = new Date(pendingSession.startedAt).toLocaleDateString("en-CA");
+    const session = { ...pendingSession, description: description.trim(), date: dateKey };
+    const newLogs = { ...data.logs };
+    newLogs[dateKey] = [...(newLogs[dateKey] || []), session];
+    await persist({ ...data, logs: newLogs, liveDraft: null });
+    resetStopwatchState();
+    addToast("Session saved");
+  }
+  function discardSession() { persist({ ...dataRef.current, liveDraft: null }); resetStopwatchState(); }
+  function resetStopwatchState() {
+    setElapsedMs(0); setLaps([]); accumulatedRef.current = 0; lastLapTotalRef.current = 0;
+    setPendingSession(null); setDescription(""); setGuardDismissed(false);
+    restoredStartedAtRef.current = null;
+  }
+  async function saveGoal() {
+    const hours = Math.max(1, Math.min(16, Number(goalDraft) || 6));
+    setGoalDraft(String(hours));
+    await persist({ ...data, settings: { ...data.settings, dailyGoalHours: hours } });
+  }
+  async function saveNextMock() {
+    await persist({ ...data, settings: { ...data.settings, nextMockDate: nextMockDraft || null } });
+    addToast(nextMockDraft ? "Next mock date set" : "Next mock date cleared");
+  }
+  async function saveReflection() {
+    const newReflections = { ...(data.reflections || {}) };
+    if (reflectionDraft.trim()) newReflections[todayKey()] = reflectionDraft.trim(); else delete newReflections[todayKey()];
+    await persist({ ...data, reflections: newReflections });
+    addToast("Reflection saved");
+  }
+  async function addTestScore() {
+    setScoreError("");
+    const physics = scoreDraft.physicsMarks !== "" ? Number(scoreDraft.physicsMarks) : null;
+    const chem = scoreDraft.chemMarks !== "" ? Number(scoreDraft.chemMarks) : null;
+    const bio = scoreDraft.bioMarks !== "" ? Number(scoreDraft.bioMarks) : null;
+    const hasBreakdown = physics !== null && chem !== null && bio !== null;
+    if (hasBreakdown && (physics < 0 || chem < 0 || bio < 0)) { setScoreError("Marks can't be negative."); return; }
+    const marks = hasBreakdown ? physics + chem + bio : Number(scoreDraft.marks);
+    if (!scoreDraft.date || Number.isNaN(marks)) return;
+    if (marks < 0) { setScoreError("Marks can't be negative."); return; }
+    const outOf = Number(scoreDraft.outOf) || 720;
+    if (outOf <= 0) { setScoreError("'Out of' must be positive."); return; }
+    const percentile = scoreDraft.percentile !== "" ? Number(scoreDraft.percentile) : null;
+    if (percentile !== null && (percentile < 0 || percentile > 100)) { setScoreError("Percentile must be 0–100."); return; }
+    const entry = { id: `score-${Date.now()}`, date: scoreDraft.date, marks, outOf, notes: scoreDraft.notes.trim(), breakdown: hasBreakdown ? { Physics: physics, Chemistry: chem, Biology: bio } : null, percentile };
+    const newScores = [...(data.testScores || []), entry].sort((a, b) => (a.date < b.date ? -1 : 1));
+    await persist({ ...data, testScores: newScores });
+    setScoreDraft({ date: todayKey(), marks: "", outOf: "720", notes: "", physicsMarks: "", chemMarks: "", bioMarks: "", percentile: "" });
+    setShowBreakdownInput(false);
+    addToast("Test score added");
+  }
+  function requestDeleteScore(id) {
+    setConfirmModal({ title: "Delete this test score?", message: "This can't be undone.", confirmLabel: "Delete", danger: true, onConfirm: async () => { await persist({ ...data, testScores: (data.testScores || []).filter((s) => s.id !== id) }); closeConfirm(); addToast("Score deleted"); } });
+  }
+  async function setChapterStatusDirect(subj, ch, status) {
+    const key = `${subj}::${ch}`;
+    const current = data.syllabus[key] || {};
+    const wasCompleted = current.status === "completed" || current.status === "revision";
+    if (status === "completed" && !wasCompleted) {
+      // First time reaching Completed — nudge toward retrieval practice over passive rereading
+      setChapterModal(null);
+      setRecallCheckPrompt({ subj, ch });
+      return;
+    }
+    let extra = {};
+    if ((status === "completed" || status === "revision") && !current.nextDue) extra = { revisionStage: 0, nextDue: addDays(todayKey(), REVISION_INTERVALS[0]) };
+    if (status === "not_started") extra = { revisionStage: undefined, nextDue: undefined, recallTested: undefined };
+    await persist({ ...data, syllabus: { ...data.syllabus, [key]: { ...current, ...extra, status, lastUpdated: status === "not_started" ? null : todayKey() } } });
+  }
+  async function confirmChapterCompleted(subj, ch, recalled) {
+    const key = `${subj}::${ch}`;
+    const current = data.syllabus[key] || {};
+    await persist({ ...data, syllabus: { ...data.syllabus, [key]: { ...current, status: "completed", recallTested: recalled, revisionStage: 0, nextDue: addDays(todayKey(), REVISION_INTERVALS[0]), lastUpdated: todayKey() } } });
+    setRecallCheckPrompt(null);
+    addToast(recalled ? "Logged — recall-tested, that's what sticks" : "Marked completed — try a closed-book recall next time for better retention");
+  }
+  async function setChapterConfidence(subj, ch, rating) {
+    const key = `${subj}::${ch}`;
+    const current = data.syllabus[key] || { status: "not_started" };
+    await persist({ ...data, syllabus: { ...data.syllabus, [key]: { ...current, confidence: rating } } });
+  }
+  async function applyRevisionOutcome(subj, ch, outcome) {
+    const key = `${subj}::${ch}`;
+    const current = data.syllabus[key] || { status: "completed", revisionStage: 0 };
+    // Retrieval-strength-adjusted spacing: a fumbled recall comes back sooner, a clean one skips ahead —
+    // not the same fixed interval regardless of how the recall actually went.
+    let nextStage;
+    if (outcome === "struggled") nextStage = 0;
+    else if (outcome === "ok") nextStage = (current.revisionStage || 0) + 1;
+    else nextStage = (current.revisionStage || 0) + 2;
+    const days = REVISION_INTERVALS[Math.min(nextStage, REVISION_INTERVALS.length - 1)];
+    await persist({ ...data, syllabus: { ...data.syllabus, [key]: { ...current, status: "revision", revisionStage: nextStage, nextDue: addDays(todayKey(), days), lastUpdated: todayKey(), lastRecall: outcome } } });
+    setRevisionPrompt(null);
+    addToast(outcome === "struggled" ? "Logged — it'll come back tomorrow for another pass" : `Nice — next revision in ${days} day${days === 1 ? "" : "s"}`);
+  }
+  function toggleRotate() {
+    const next = !forceLandscape;
+    setForceLandscape(next);
+    try {
+      if (next && screen.orientation && screen.orientation.lock) {
+        const el = document.documentElement;
+        const lock = () => screen.orientation.lock("landscape").catch(() => {});
+        if (!document.fullscreenElement && el.requestFullscreen) el.requestFullscreen().then(lock).catch(lock);
+        else lock();
+      } else if (!next && screen.orientation && screen.orientation.unlock) screen.orientation.unlock();
+    } catch (e) {}
+  }
+  async function addCustomSubject() {
+    const name = newSubjectInput.trim();
+    if (!name) return;
+    if (SUBJECTS_BASE.includes(name) || (data.customSubjects || []).includes(name)) { setSubject(name); setNewSubjectInput(""); setShowAddSubject(false); return; }
+    await persist({ ...data, customSubjects: [...(data.customSubjects || []), name] });
+    setSubject(name); setNewSubjectInput(""); setShowAddSubject(false);
+  }
+  async function renameCustomSubject(oldName) {
+    const newName = (renameDrafts[oldName] || "").trim();
+    if (!newName || newName === oldName) return;
+    const newCustom = (data.customSubjects || []).map((s) => (s === oldName ? newName : s));
+    const newLogs = { ...data.logs };
+    Object.keys(newLogs).forEach((date) => {
+      newLogs[date] = newLogs[date].map((sess) => {
+        let changed = false;
+        const newLaps = (sess.laps || []).map((l) => { if (l.subject === oldName) { changed = true; return { ...l, subject: newName }; } return l; });
+        const newSubjectTotals = { ...sess.subjectTotals };
+        if (newSubjectTotals[oldName] !== undefined) { newSubjectTotals[newName] = (newSubjectTotals[newName] || 0) + newSubjectTotals[oldName]; delete newSubjectTotals[oldName]; changed = true; }
+        return changed ? { ...sess, laps: newLaps, subjectTotals: newSubjectTotals } : sess;
+      });
+    });
+    await persist({ ...data, customSubjects: newCustom, logs: newLogs });
+    if (subject === oldName) setSubject(newName);
+    setRenameDrafts((d) => { const n = { ...d }; delete n[oldName]; return n; });
+    addToast("Subject renamed");
+  }
+  async function deleteCustomSubject(name) {
+    await persist({ ...data, customSubjects: (data.customSubjects || []).filter((s) => s !== name) });
+    if (subject === name) setSubject("Physics");
+    addToast("Subject removed from list");
+  }
+  async function addScheduleBlock() {
+    const block = { id: `block-${Date.now()}`, label: "New block", subject: "Physics", startTime: "07:00", endTime: "09:00", days: [1, 2, 3, 4, 5] };
+    await persist({ ...data, schedule: [...(data.schedule || []), block] });
+    setEditingBlockId(block.id);
+  }
+  async function updateScheduleBlock(id, patch) {
+    const newSchedule = (data.schedule || []).map((b) => (b.id === id ? { ...b, ...patch } : b));
+    await persist({ ...data, schedule: newSchedule });
+  }
+  function toggleBlockDay(id, dayIdx) {
+    const block = (data.schedule || []).find((b) => b.id === id);
+    if (!block) return;
+    const days = block.days.includes(dayIdx) ? block.days.filter((d) => d !== dayIdx) : [...block.days, dayIdx].sort();
+    updateScheduleBlock(id, { days });
+  }
+  function requestDeleteBlock(id) {
+    setConfirmModal({ title: "Remove this block?", message: "This can't be undone.", confirmLabel: "Remove", danger: true, onConfirm: async () => {
+      await persist({ ...data, schedule: (data.schedule || []).filter((b) => b.id !== id) });
+      closeConfirm(); addToast("Block removed");
+    } });
+  }
+  async function toggleScheduleCompletion(blockId) {
+    const key = todayKey();
+    const dayMap = { ...(data.scheduleCompletions?.[key] || {}) };
+    dayMap[blockId] = !dayMap[blockId];
+    await persist({ ...data, scheduleCompletions: { ...(data.scheduleCompletions || {}), [key]: dayMap } });
+  }
+  async function saveWeeklyTargets() {
+    await persist({ ...data, weeklyTargets: weeklyTargetsDraft });
+    setWeeklyTargetsDraft(null);
+    addToast("Weekly targets saved");
+  }
+  function restoreDraft() {
+    if (!recoveryDraft) return;
+    restoredStartedAtRef.current = recoveryDraft.startedAt;
+    accumulatedRef.current = recoveryDraft.elapsedMs;
+    lastLapTotalRef.current = recoveryDraft.lastLapTotal || 0;
+    setElapsedMs(recoveryDraft.elapsedMs);
+    setLaps(recoveryDraft.laps || []);
+    setSubject(recoveryDraft.subject || "Physics");
+    setTagText(recoveryDraft.tagText || "");
+    setRunning(false);
+    setActiveTab("timer");
+    persist({ ...dataRef.current, liveDraft: null });
+    setRecoveryDraft(null);
+    addToast("Session restored — review, then Stop to save it");
+  }
+  function discardRecoveryDraft() {
+    persist({ ...dataRef.current, liveDraft: null });
+    setRecoveryDraft(null);
+  }
+  async function toggleRestDay() {
+    const key = todayKey();
+    const newRest = { ...(data.restDays || {}) };
+    if (newRest[key]) delete newRest[key]; else newRest[key] = true;
+    await persist({ ...data, restDays: newRest });
+  }
+  function startEditSession(date, s) {
+    setEditingSession({ date, id: s.id, hours: Math.floor(s.totalMs / 3600000), minutes: Math.round((s.totalMs % 3600000) / 60000), description: s.description || "" });
+  }
+  async function saveEditSession() {
+    const { date, id, hours, minutes, description: desc } = editingSession;
+    const newTotalMs = (Number(hours) || 0) * 3600000 + (Number(minutes) || 0) * 60000;
+    if (newTotalMs <= 0) { addToast("Duration must be more than 0", "error"); return; }
+    const newLogs = { ...data.logs };
+    newLogs[date] = (newLogs[date] || []).map((s) => {
+      if (s.id !== id) return s;
+      const factor = s.totalMs > 0 ? newTotalMs / s.totalMs : 1;
+      const newSubjectTotals = {};
+      Object.entries(s.subjectTotals || {}).forEach(([k, v]) => { newSubjectTotals[k] = Math.round(v * factor); });
+      return { ...s, totalMs: newTotalMs, subjectTotals: newSubjectTotals, description: desc };
+    });
+    await persist({ ...data, logs: newLogs });
+    setEditingSession(null);
+    addToast("Session updated");
+  }
+  function requestDeleteSession(date, id) {
+    setConfirmModal({ title: "Delete this session?", message: "This removes it from your history and totals — can't be undone.", confirmLabel: "Delete", danger: true, onConfirm: async () => {
+      const newLogs = { ...data.logs };
+      newLogs[date] = (newLogs[date] || []).filter((s) => s.id !== id);
+      if (newLogs[date].length === 0) delete newLogs[date];
+      await persist({ ...data, logs: newLogs });
+      closeConfirm(); addToast("Session deleted");
+    } });
+  }
+
+  // ---------- No Mercy exam mode ----------
+  function startExam() {
+    if (examPhase === "entry") return;
+    examStartTimeRef.current = Date.now();
+    setExamRunning(true);
+    setExamPhase("running");
+    vibrate(20); playBeep(660, 100);
+  }
+  function pauseExam() {
+    examAccumulatedRef.current = examElapsedMs;
+    setExamRunning(false);
+  }
+  function requestSubmitExam() {
+    setConfirmModal({ title: "Submit test now?", message: `You've used ${formatDuration(examElapsedMs)} of the 3-hour window. Submitting ends the timer and opens the score entry.`, confirmLabel: "Submit", danger: false, onConfirm: () => {
+      examAccumulatedRef.current = examElapsedMs;
+      setExamRunning(false);
+      setExamPhase("entry");
+      closeConfirm();
+    } });
+  }
+  function requestCancelExam() {
+    setConfirmModal({ title: "Cancel this test?", message: "This discards the timer — nothing gets logged.", confirmLabel: "Cancel test", danger: true, onConfirm: () => {
+      setExamRunning(false); setExamPhase("idle"); setExamElapsedMs(0);
+      examAccumulatedRef.current = 0;
+      closeConfirm();
+    } });
+  }
+  function beginExamEntry() {
+    setExamEntry({
+      Physics: { correct: "", incorrect: "", unattempted: "" },
+      Chemistry: { correct: "", incorrect: "", unattempted: "" },
+      Biology: { correct: "", incorrect: "", unattempted: "" },
+      subjectTime: { Physics: "", Chemistry: "", Biology: "" },
+      errorNotes: { Physics: "", Chemistry: "", Biology: "" },
+    });
+  }
+  async function submitExamEntry() {
+    const subjectMarksOf = (a) => (Number(a.correct) || 0) * 4 - (Number(a.incorrect) || 0) * 1;
+    const breakdown = { Physics: subjectMarksOf(examEntry.Physics), Chemistry: subjectMarksOf(examEntry.Chemistry), Biology: subjectMarksOf(examEntry.Biology) };
+    const totalMarks = Math.max(0, breakdown.Physics + breakdown.Chemistry + breakdown.Biology);
+    const accuracy = {};
+    ["Physics", "Chemistry", "Biology"].forEach((s) => {
+      const c = Number(examEntry[s].correct) || 0, ic = Number(examEntry[s].incorrect) || 0;
+      accuracy[s] = c + ic > 0 ? Math.round((c / (c + ic)) * 100) : null;
+    });
+    const examTest = {
+      id: `exam-${Date.now()}`, date: todayKey(), durationMs: examElapsedMs,
+      accuracy: { Physics: examEntry.Physics, Chemistry: examEntry.Chemistry, Biology: examEntry.Biology },
+      subjectTime: examEntry.subjectTime, errorNotes: examEntry.errorNotes, breakdown, totalMarks, accuracyPct: accuracy,
+    };
+    const scoreEntry = { id: `score-${examTest.id}`, date: todayKey(), marks: totalMarks, outOf: 720, notes: "No Mercy full test", breakdown, percentile: null };
+    await persist({ ...data, examTests: [...(data.examTests || []), examTest], testScores: [...(data.testScores || []), scoreEntry].sort((a, b) => (a.date < b.date ? -1 : 1)) });
+    setExamPhase("idle"); setExamElapsedMs(0); examAccumulatedRef.current = 0; setExamEntry(null);
+    addToast(`Test logged — ${totalMarks}/720`);
+  }
+  function requestDeleteExamTest(id) {
+    setConfirmModal({ title: "Delete this test?", message: "This removes it from your No Mercy log and score history — can't be undone.", confirmLabel: "Delete", danger: true, onConfirm: async () => {
+      await persist({ ...data, examTests: (data.examTests || []).filter((t) => t.id !== id), testScores: (data.testScores || []).filter((s) => s.id !== `score-${id}`) });
+      closeConfirm(); addToast("Test deleted");
+    } });
+  }
+
+  if (!loaded) {
+    return (
+      <div style={{ background: "#08090B", minHeight: "100vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", color: "#7C8494", fontFamily: "sans-serif" }}>
+        <style>{`@keyframes splashPulse { 0%,100%{opacity:.3; transform:scale(0.85);} 50%{opacity:1; transform:scale(1);} } @keyframes splashSpin{to{transform:rotate(360deg);}}`}</style>
+        <div style={{ width: 46, height: 46, borderRadius: "50%", border: "2px solid #1C212B", borderTopColor: "#37E6B4", animation: "splashSpin 0.9s linear infinite", marginBottom: 16 }} />
+        <div style={{ fontSize: 13, letterSpacing: "0.08em", animation: "splashPulse 1.6s ease-in-out infinite" }}>Loading your practice log…</div>
+      </div>
+    );
+  }
+
+  const SUBJECTS = [...SUBJECTS_BASE.slice(0, 3), ...(data.customSubjects || []), "General"];
+  const dayKey = todayKey();
+  const nowDate = new Date(now);
+  const noMercyActive = nowDate >= NO_MERCY_START && nowDate < TARGET_DATE;
+  const daysToNoMercy = Math.ceil((NO_MERCY_START - nowDate) / 86400000);
+  const todaysSessions = data.logs[dayKey] || [];
+  const todaysSavedMs = todaysSessions.reduce((a, s) => a + s.totalMs, 0);
+  const liveMs = pendingSession ? 0 : elapsedMs;
+  const todaysTotalMs = todaysSavedMs + liveMs;
+  const effectiveGoalHours = noMercyActive ? NO_MERCY_GOAL_HOURS : (data.settings?.dailyGoalHours ?? 6);
+  const goalMs = effectiveGoalHours * 3600000;
+  const goalPct = Math.min(100, Math.round((todaysTotalMs / goalMs) * 100));
+  const isRestToday = !!(data.restDays && data.restDays[dayKey]);
+  const todaysExamTest = (data.examTests || []).find((t) => t.date === dayKey);
+
+  const subjectTotalsToday = {};
+  SUBJECTS.forEach((s) => (subjectTotalsToday[s] = 0));
+  todaysSessions.forEach((s) => Object.entries(s.subjectTotals || {}).forEach(([k, v]) => { subjectTotalsToday[k] = (subjectTotalsToday[k] || 0) + v; }));
+  laps.forEach((l) => { subjectTotalsToday[l.subject] = (subjectTotalsToday[l.subject] || 0) + l.splitMs; });
+  const liveRemainder = elapsedMs - lastLapTotalRef.current;
+  if (!pendingSession && liveRemainder > 0) subjectTotalsToday[subject] = (subjectTotalsToday[subject] || 0) + liveRemainder;
+  const subjectMax = Math.max(1, ...Object.values(subjectTotalsToday));
+
+  const streak = computeStreak(data.logs, data.restDays);
+  const longestStreak = Math.max(streak, computeLongestStreak(data.logs, data.restDays));
+  const daysLeft = Math.ceil((TARGET_DATE - nowDate) / 86400000);
+  const examCountdown = monthsWeeksDaysBetween(nowDate, TARGET_DATE);
+  const daysToNextMock = data.settings?.nextMockDate ? daysBetween(todayKey(), data.settings.nextMockDate) : null;
+  const allTimeSavedMs = Object.values(data.logs).reduce((a, sessions) => a + sessions.reduce((b, s) => b + s.totalMs, 0), 0);
+  const allTimeMs = allTimeSavedMs + liveMs;
+  const historyDates = Array.from(new Set([...Object.keys(data.logs), ...Object.keys(data.restDays || {})])).sort((a, b) => (a < b ? 1 : -1));
+
+  const testScores = (data.testScores || []).slice().sort((a, b) => (a.date < b.date ? -1 : 1));
+  const scoreMax = Math.max(1, ...testScores.map((s) => s.outOf || 720));
+  const latestScore = testScores[testScores.length - 1];
+  const prevScore = testScores[testScores.length - 2];
+  const scoreDelta = latestScore && prevScore ? latestScore.marks - prevScore.marks : null;
+  const scoreDeltaPct = scoreDelta !== null && prevScore.marks ? Math.round((scoreDelta / prevScore.marks) * 100) : null;
+  const chemTrend = testScores.filter((s) => s.breakdown);
+  const chemMax = Math.max(1, ...chemTrend.map((s) => s.breakdown.Chemistry));
+  const breakdownScores = testScores.filter((s) => s.breakdown);
+  function subjectTrend(subj) {
+    if (breakdownScores.length < 2) return null;
+    const diff = breakdownScores[breakdownScores.length - 1].breakdown[subj] - breakdownScores[0].breakdown[subj];
+    return { diff, direction: diff > 0 ? "up" : diff < 0 ? "down" : "flat" };
+  }
+  const testsTakenCount = testScores.length;
+  const testGoalPct = Math.min(100, Math.round((testsTakenCount / TEST_GOAL) * 100));
+  const last3Tests = testScores.slice(-3);
+  const latestScorePct = latestScore ? Math.round((latestScore.marks / latestScore.outOf) * 100) : 0;
+
+  function subjectAvgPct(subj) {
+    if (breakdownScores.length === 0) return null;
+    const denom = subj === "Biology" ? 360 : 180;
+    const total = breakdownScores.reduce((a, s) => a + (s.breakdown[subj] / denom) * 100, 0);
+    return Math.round(total / breakdownScores.length);
+  }
+  const subjAvgs = { Physics: subjectAvgPct("Physics"), Chemistry: subjectAvgPct("Chemistry"), Biology: subjectAvgPct("Biology") };
+  const validAvgs = Object.entries(subjAvgs).filter(([, v]) => v !== null);
+  const weakest = validAvgs.length ? validAvgs.slice().sort((a, b) => a[1] - b[1])[0] : null;
+  const opportunityChapters = weakest ? SYLLABUS[weakest[0]].filter((c) => c.weight === "High" && !["completed", "revision"].includes((data.syllabus[`${weakest[0]}::${c.name}`] || {}).status)).slice(0, 4) : [];
+
+  // Syllabus — weighted by chapter importance, not flat chapter count
+  const syllabusStats = {};
+  let weightedDone = 0, weightedTotal = 0;
+  Object.entries(SYLLABUS).forEach(([subj, chapters]) => {
+    let doneW = 0, totalW = 0, completedCount = 0;
+    chapters.forEach((c) => {
+      const w = WEIGHT_RANK[c.weight];
+      totalW += w;
+      const e = data.syllabus[`${subj}::${c.name}`];
+      if (e && (e.status === "completed" || e.status === "revision")) { doneW += w; completedCount++; }
+    });
+    syllabusStats[subj] = { completed: completedCount, total: chapters.length, pct: totalW ? Math.round((doneW / totalW) * 100) : 0 };
+    weightedDone += doneW; weightedTotal += totalW;
+  });
+  const overallSyllabusPct = weightedTotal ? Math.round((weightedDone / weightedTotal) * 100) : 0;
+  const readinessScore = testScores.length > 0 ? Math.round(0.5 * overallSyllabusPct + 0.5 * latestScorePct) : overallSyllabusPct;
+
+  // Spaced-repetition revision queue
+  const revisionQueue = [];
+  Object.entries(SYLLABUS).forEach(([subj, chapters]) => chapters.forEach((c) => {
+    const e = data.syllabus[`${subj}::${c.name}`];
+    if (e && e.nextDue && e.nextDue <= todayKey()) revisionQueue.push({ subj, ch: c.name, weight: c.weight, confidence: e.confidence || 0, overdue: daysBetween(e.nextDue, todayKey()) });
+  }));
+  revisionQueue.sort((a, b) => (WEIGHT_RANK[b.weight] - WEIGHT_RANK[a.weight]) || (a.confidence - b.confidence) || (b.overdue - a.overdue));
+
+  // Interleaving check — alternating subjects beats blocking one for hours; flag 3 same-subject
+  // sessions in a row so blocked practice doesn't happen by accident.
+  const allSessionsSorted = Object.values(data.logs).flat().slice().sort((a, b) => new Date(b.startedAt) - new Date(a.startedAt));
+  function dominantSubject(sess) {
+    const entries = Object.entries(sess.subjectTotals || {});
+    if (entries.length === 0) return null;
+    return entries.sort((a, b) => b[1] - a[1])[0][0];
+  }
+  const last3Dominant = allSessionsSorted.slice(0, 3).map(dominantSubject);
+  const sameStreak = last3Dominant.length === 3 && last3Dominant[0] && last3Dominant.every((s) => s === last3Dominant[0]);
+  const showInterleaveNudge = sameStreak && subject === last3Dominant[0] && !pendingSession;
+
+  const examTestsSorted = (data.examTests || []).slice().sort((a, b) => (a.date < b.date ? 1 : -1));
+  const latestExamTest = examTestsSorted[0] || null;
+  function predictionBand(marks) {
+    return { easy: Math.max(0, Math.round(marks * 0.95)), medium: marks, hard: Math.min(720, Math.round(marks * 1.05)) };
+  }
+
+  const subjectAllTimeMs = {};
+  SUBJECTS.forEach((s) => (subjectAllTimeMs[s] = 0));
+  Object.values(data.logs).flat().forEach((sess) => Object.entries(sess.subjectTotals || {}).forEach(([k, v]) => { subjectAllTimeMs[k] = (subjectAllTimeMs[k] || 0) + v; }));
+
+  const firstLogDate = Object.keys(data.logs).sort()[0] || null;
+
+  // Wellbeing — a deliberate rest day protects the pace, it doesn't break it. Nudge, never guilt.
+  const restKeysSorted = Object.keys(data.restDays || {}).filter((k) => data.restDays[k]).sort();
+  const daysSinceRest = restKeysSorted.length > 0 ? daysBetween(restKeysSorted[restKeysSorted.length - 1], todayKey()) : (firstLogDate ? daysBetween(firstLogDate, todayKey()) : 0);
+  const suggestRest = daysSinceRest >= 6 && !isRestToday;
+
+  const daysSinceStart = firstLogDate ? Math.max(1, daysBetween(firstLogDate, todayKey()) + 1) : 1;
+  const avgHoursPerDay = allTimeMs / 3600000 / daysSinceStart;
+  const daysFromStartToTarget = firstLogDate ? daysBetween(firstLogDate, TARGET_DATE) : daysLeft;
+  const projectedHoursAtCurrentPace = firstLogDate ? Math.round(avgHoursPerDay * daysFromStartToTarget) : null;
+  const projectedHoursAtGoalPace = Math.round(allTimeMs / 3600000 + (goalMs / 3600000) * daysLeft);
+
+  // Ideal-pace comparison (benchmarked against realistic repeater study hours)
+  const actualCumulativeHours = allTimeMs / 3600000;
+  const idealCumulativeHours = firstLogDate ? IDEAL_HOURS_PER_DAY * daysSinceStart : 0;
+  const paceDeltaHours = Math.round(actualCumulativeHours - idealCumulativeHours);
+  const paceStatus = !firstLogDate ? null : paceDeltaHours > 5 ? "ahead" : paceDeltaHours < -5 ? "behind" : "on track";
+  const pacePct = idealCumulativeHours > 0 ? Math.min(160, Math.round((actualCumulativeHours / idealCumulativeHours) * 100)) : 0;
+
+  const currentWeekKey = weekKeyOf(dayKey);
+  function datesInWeek(wk) { return [...Array(7)].map((_, i) => addDays(wk, i)); }
+  const weeklyTotalsMap = {};
+  Object.entries(data.logs).forEach(([date, sessions]) => { const wk = weekKeyOf(date); weeklyTotalsMap[wk] = (weeklyTotalsMap[wk] || 0) + sessions.reduce((a, s) => a + s.totalMs, 0); });
+  const last8Weeks = [...Array(8)].map((_, i) => { const wk = weekKeyOf(addDays(dayKey, -7 * i)); return { key: wk, ms: (weeklyTotalsMap[wk] || 0) + (i === 0 ? liveMs : 0) }; }).reverse();
+  const thisWeekMs = last8Weeks[last8Weeks.length - 1].ms;
+  const lastWeekMs = last8Weeks[last8Weeks.length - 2] ? last8Weeks[last8Weeks.length - 2].ms : 0;
+  const weekDeltaPct = lastWeekMs > 0 ? Math.round(((thisWeekMs - lastWeekMs) / lastWeekMs) * 100) : null;
+  const weekMax = Math.max(1, ...last8Weeks.map((w) => w.ms));
+  const thisWeekDates = datesInWeek(currentWeekKey);
+  const daysStudiedThisWeek = thisWeekDates.filter((d) => (data.logs[d] && data.logs[d].length > 0) || (d === dayKey && liveMs > 0)).length;
+  const subjectTotalsWeek = {};
+  SUBJECTS.forEach((s) => (subjectTotalsWeek[s] = 0));
+  thisWeekDates.forEach((d) => (data.logs[d] || []).forEach((s) => Object.entries(s.subjectTotals || {}).forEach(([k, v]) => { subjectTotalsWeek[k] = (subjectTotalsWeek[k] || 0) + v; })));
+  laps.forEach((l) => { subjectTotalsWeek[l.subject] = (subjectTotalsWeek[l.subject] || 0) + l.splitMs; });
+  if (!pendingSession && liveRemainder > 0) subjectTotalsWeek[subject] = (subjectTotalsWeek[subject] || 0) + liveRemainder;
+  const weekSubjectMax = Math.max(1, ...Object.values(subjectTotalsWeek));
+  let bestDayThisWeek = null, bestDayMs = 0;
+  thisWeekDates.forEach((d) => { const ms = (data.logs[d] || []).reduce((a, s) => a + s.totalMs, 0) + (d === dayKey ? liveMs : 0); if (ms > bestDayMs) { bestDayMs = ms; bestDayThisWeek = d; } });
+
+  const monthlyTotalsMap = {};
+  Object.entries(data.logs).forEach(([date, sessions]) => { const mk = monthKeyOf(date); monthlyTotalsMap[mk] = (monthlyTotalsMap[mk] || 0) + sessions.reduce((a, s) => a + s.totalMs, 0); });
+  const currentMonthKey = monthKeyOf(dayKey);
+  const last6Months = [...Array(6)].map((_, i) => { const d = new Date(); d.setMonth(d.getMonth() - i); const mk = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; return { key: mk, ms: (monthlyTotalsMap[mk] || 0) + (mk === currentMonthKey ? liveMs : 0) }; }).reverse();
+  const monthMax = Math.max(1, ...last6Months.map((m) => m.ms));
+
+  const tagFrequency = {};
+  Object.values(data.logs).flat().forEach((s) => (s.laps || []).forEach((l) => { if (l.tag) tagFrequency[l.tag] = (tagFrequency[l.tag] || 0) + 1; }));
+  const topTags = Object.entries(tagFrequency).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([t]) => t);
+
+  const bucketTotals = { Morning: 0, Afternoon: 0, Evening: 0, Night: 0 };
+  Object.values(data.logs).flat().forEach((s) => { const hr = new Date(s.startedAt).getHours(); bucketTotals[timeBucket(hr)] += s.totalMs; });
+  const bucketMax = Math.max(1, ...Object.values(bucketTotals));
+  const bestBucket = Object.entries(bucketTotals).sort((a, b) => b[1] - a[1])[0];
+
+  // Today's schedule
+  const todayWeekday = weekdayIndex(dayKey);
+  const todaysBlocks = (data.schedule || []).filter((b) => b.days.includes(todayWeekday)).sort((a, b) => a.startTime.localeCompare(b.startTime));
+  const nowTime = nowHHMM();
+  const todaysCompletions = (data.scheduleCompletions && data.scheduleCompletions[dayKey]) || {};
+
+  // Weekly targets progress
+  const wt = data.weeklyTargets || { totalHours: 42, bySubject: {}, tests: 2, chapters: 5 };
+  const weekTestsCount = testScores.filter((s) => thisWeekDates.includes(s.date)).length;
+  const weekChaptersTouched = Object.values(data.syllabus).filter((e) => e.lastUpdated && thisWeekDates.includes(e.lastUpdated)).length;
+
+  const clock = formatClock(elapsedMs);
+  const pulseColor = pulseColorFor(goalPct);
+  const pulseDuration = pulseDurationFor(goalPct);
+  const showStopGuard = elapsedMs > STOP_GUARD_MS && !guardDismissed && !pendingSession;
+  const rotateStyle = forceLandscape && isPortrait ? { position: "fixed", top: 0, left: 0, width: "100vh", height: "100vw", transform: "rotate(90deg) translateY(-100%)", transformOrigin: "top left", overflowY: "auto", overflowX: "hidden" } : {};
+
+  const TABS = [
+    { id: "dashboard", label: "Home" }, { id: "timer", label: "Timer" }, { id: "exam", label: "Exam" }, { id: "chapters", label: "Chapters" },
+    { id: "scores", label: "Scores" }, { id: "weekly", label: "Weekly" }, { id: "history", label: "History" },
+  ];
+
+  // ---------- tabs ----------
+  function renderDashboardTab() {
+    return (
+      <div>
+        <div className="hero-panel">
+          <div className="hero-ring-wrap">
+            <ProgressRing pct={readinessScore} color="url(#gradRing)" size={128} stroke={9} trackColor="#181D26" />
+            <svg width="0" height="0"><defs><linearGradient id="gradRing" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stopColor="#37E6B4" /><stop offset="100%" stopColor="#8B7CF6" /></linearGradient></defs></svg>
+          </div>
+          <div className="hero-label">READINESS</div>
+          <div className="hero-sub">Syllabus {overallSyllabusPct}% (weighted) · Latest test {latestScorePct}%</div>
+          <div className="hero-stats-row">
+            <div className="hero-stat"><span className="mono">{streak}</span><span>day streak</span></div>
+            <div className="hero-stat-divider" />
+            <div className="hero-stat"><span className="mono">{longestStreak}</span><span>longest</span></div>
+          </div>
+          <div className="hero-stats-row" style={{ marginTop: "14px" }}>
+            <div className="hero-stat"><span className="mono">{examCountdown.months}</span><span>months to NEET</span></div>
+            <div className="hero-stat-divider" />
+            <div className="hero-stat"><span className="mono">{examCountdown.weeks}</span><span>weeks</span></div>
+            <div className="hero-stat-divider" />
+            <div className="hero-stat"><span className="mono">{examCountdown.days}</span><span>days · May 1</span></div>
+          </div>
+          <div style={{ fontSize: "10.5px", color: "#5B6270", marginTop: "12px" }}>Rest days count toward your streak — resting on purpose doesn't break it.</div>
+        </div>
+
+        {noMercyActive ? (
+          <div className="card-insight" style={{ borderColor: "#F0607A66", background: "linear-gradient(160deg, #1B1115 0%, #0E1015 100%)" }}>
+            <div className="insight-head">
+              <span className="insight-icon" style={{ background: "#F0607A22", color: "#F0607A" }}>⚡</span>
+              <div><div className="insight-title" style={{ color: "#F0607A" }}>NO MERCY MODE — ACTIVE</div><div className="insight-sub">{daysLeft} days to NEET · {NO_MERCY_GOAL_HOURS}h daily · 1 full test, no exceptions</div></div>
+            </div>
+            <div style={{ display: "flex", gap: "10px", marginTop: "12px" }}>
+              <div style={{ flex: 1, background: "#0D0F13", borderRadius: "10px", padding: "10px", textAlign: "center" }}>
+                <div style={{ fontSize: "10px", color: "#7C8494", textTransform: "uppercase" }}>Today's hours</div>
+                <div className="mono" style={{ fontSize: "16px", fontWeight: 700, color: todaysTotalMs >= goalMs ? "#37E6B4" : "#F0607A", marginTop: "2px" }}>{formatDuration(todaysTotalMs)} / 9h</div>
+              </div>
+              <div style={{ flex: 1, background: "#0D0F13", borderRadius: "10px", padding: "10px", textAlign: "center" }}>
+                <div style={{ fontSize: "10px", color: "#7C8494", textTransform: "uppercase" }}>Today's test</div>
+                <div className="mono" style={{ fontSize: "16px", fontWeight: 700, color: todaysExamTest ? "#37E6B4" : "#F0607A", marginTop: "2px" }}>{todaysExamTest ? `✓ ${todaysExamTest.totalMarks}` : "Not yet"}</div>
+              </div>
+            </div>
+            {!todaysExamTest && <button className="btn btn-danger" style={{ width: "100%", marginTop: "10px" }} onClick={() => setActiveTab("exam")}>Start today's test</button>}
+          </div>
+        ) : daysToNoMercy > 0 && daysToNoMercy <= 60 ? (
+          <div className="card-insight" style={{ borderColor: "#F5A85C55" }}>
+            <div className="insight-head">
+              <span className="insight-icon" style={{ background: "#F5A85C22", color: "#F5A85C" }}>⚡</span>
+              <div><div className="insight-title">{daysToNoMercy} days until No Mercy Mode</div><div className="insight-sub">Jan 1 — 9h/day, 1 full test daily, no exceptions, until NEET.</div></div>
+            </div>
+          </div>
+        ) : null}
+
+        {suggestRest && (
+          <div className="card-insight" style={{ borderColor: "#8B7CF655" }}>
+            <div className="insight-head">
+              <span className="insight-icon" style={{ background: "#8B7CF622", color: "#8B7CF6" }}>◡</span>
+              <div>
+                <div className="insight-title">It's been {daysSinceRest} days since your last rest day</div>
+                <div className="insight-sub">This prep is a marathon to May — deliberate rest is part of the plan, not a break from it.</div>
+              </div>
+            </div>
+            <button className="btn btn-outline" style={{ width: "100%", marginTop: "12px", fontSize: "12.5px" }} onClick={toggleRestDay}>Mark today as a rest day</button>
+          </div>
+        )}
+
+        <div className="card">
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+            <div className="eyebrow">Today's schedule</div>
+            <button onClick={() => setManageScheduleOpen(true)} style={{ background: "none", border: "none", color: "#5B6270", fontSize: "11px", cursor: "pointer", textDecoration: "underline" }}>Edit schedule</button>
+          </div>
+          {todaysBlocks.length === 0 ? (
+            <div style={{ fontSize: "12px", color: "#7C8494", marginTop: "8px" }}>Nothing scheduled for today. Tap "Edit schedule" to plan your day.</div>
+          ) : (
+            <div style={{ marginTop: "10px", display: "flex", flexDirection: "column", gap: "6px" }}>
+              {todaysBlocks.map((b) => {
+                const isNow = nowTime >= b.startTime && nowTime < b.endTime;
+                const done = !!todaysCompletions[b.id];
+                return (
+                  <div key={b.id} onClick={() => toggleScheduleCompletion(b.id)} style={{ display: "flex", alignItems: "center", gap: "10px", padding: "9px 10px", borderRadius: "10px", cursor: "pointer", background: isNow ? "#37E6B412" : "transparent", border: isNow ? "1px solid #37E6B455" : "1px solid transparent" }}>
+                    <div style={{ width: "18px", height: "18px", borderRadius: "6px", border: `1.5px solid ${done ? "#37E6B4" : "#2A3140"}`, background: done ? "#37E6B4" : "transparent", flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", fontSize: "11px", color: "#04140F" }}>{done ? "✓" : ""}</div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: "12.5px", color: done ? "#5B6270" : "#EDEFF3", textDecoration: done ? "line-through" : "none" }}>{b.label}</div>
+                      <div style={{ fontSize: "10.5px", color: subjectColor(b.subject, data.customSubjects), marginTop: "1px" }}>{b.startTime}–{b.endTime} · {b.subject}{isNow ? " · now" : ""}</div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {revisionQueue.length > 0 && (
+          <div className="card-insight" style={{ borderColor: "#F5A85C55" }}>
+            <div className="insight-head"><span className="insight-icon" style={{ background: "#F5A85C22", color: "#F5A85C" }}>↻</span><div><div className="insight-title">Revision due today</div><div className="insight-sub">{revisionQueue.length} chapter{revisionQueue.length === 1 ? "" : "s"}, spaced-repetition schedule</div></div></div>
+            <div className="revision-scroll">
+              {revisionQueue.slice(0, 8).map((r) => (
+                <div key={`${r.subj}::${r.ch}`} className="revision-pill">
+                  <div style={{ fontSize: "10px", color: WEIGHT_COLOR[r.weight], fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.04em" }}>{r.weight} yield</div>
+                  <div style={{ fontSize: "12.5px", color: "#EDEFF3", margin: "4px 0 8px", lineHeight: 1.3 }}>{r.ch}</div>
+                  <button className="btn btn-primary" style={{ width: "100%", padding: "6px 0", fontSize: "11px" }} onClick={() => setRevisionPrompt({ subj: r.subj, ch: r.ch })}>Done ✓</button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {weakest && (
+          <div className="card-insight" style={{ borderColor: "#F0607A55" }}>
+            <div className="insight-head"><span className="insight-icon" style={{ background: "#F0607A22", color: "#F0607A" }}>▼</span><div><div className="insight-title">{weakest[0]} is your weakest area</div><div className="insight-sub">Averaging {weakest[1]}% across tests with a breakdown</div></div></div>
+            {opportunityChapters.length > 0 ? (
+              <div style={{ marginTop: "10px" }}>
+                <div style={{ fontSize: "11.5px", color: "#9AA2B0", marginBottom: "8px" }}>Highest-yield {weakest[0]} chapters not yet done — start here:</div>
+                <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                  {opportunityChapters.map((c) => (
+                    <div key={c.name} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "12.5px", padding: "6px 0", borderBottom: "1px solid #1C212B" }}>
+                      <span style={{ color: "#DADFE7" }}>{c.name}</span>
+                      <button className="btn btn-outline" style={{ padding: "4px 10px", fontSize: "10.5px" }} onClick={() => setChapterModal({ subj: weakest[0], ch: c.name })}>Open</button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : <div style={{ fontSize: "12px", color: "#7C8494", marginTop: "8px" }}>All its high-yield chapters are already covered — the gap is likely practice, not coverage.</div>}
+          </div>
+        )}
+
+        <div className="card">
+          <div className="eyebrow">Pace vs. ideal</div>
+          {paceStatus ? (
+            <>
+              <div style={{ display: "flex", alignItems: "baseline", gap: "8px", marginTop: "6px" }}>
+                <span className="mono" style={{ fontSize: "20px", fontWeight: 700, color: paceStatus === "behind" ? "#F0607A" : paceStatus === "ahead" ? "#37E6B4" : "#DADFE7" }}>{paceDeltaHours >= 0 ? "+" : ""}{paceDeltaHours}h</span>
+                <span style={{ fontSize: "12px", color: "#7C8494" }}>vs. a {IDEAL_HOURS_PER_DAY}h/day repeater benchmark — you're {paceStatus}</span>
+              </div>
+              <div className="pace-track" style={{ marginTop: "12px" }}>
+                <div className="pace-ideal-mark" style={{ left: `${Math.min(100, (idealCumulativeHours / Math.max(idealCumulativeHours, actualCumulativeHours)) * 100)}%` }} />
+                <div className="pace-fill" style={{ width: `${Math.min(100, pacePct)}%`, background: paceStatus === "behind" ? "#F0607A" : "#37E6B4" }} />
+              </div>
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: "10.5px", color: "#5B6270", marginTop: "4px" }}><span>{Math.round(actualCumulativeHours)}h logged</span><span>{Math.round(idealCumulativeHours)}h ideal</span></div>
+            </>
+          ) : <div style={{ fontSize: "12px", color: "#7C8494", marginTop: "6px" }}>Log your first session to start tracking pace.</div>}
+        </div>
+
+        <div className="card">
+          <div className="eyebrow">Next mock test</div>
+          {data.settings?.nextMockDate ? (
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "8px" }}>
+              <div><span className="mono" style={{ fontSize: "20px", fontWeight: 700, color: daysToNextMock <= 3 ? "#F0607A" : "#6FA8FF" }}>{daysToNextMock >= 0 ? daysToNextMock : 0}</span> <span style={{ fontSize: "12px", color: "#7C8494" }}>days away · {dateLabel(data.settings.nextMockDate)}</span></div>
+              <button className="btn btn-outline" style={{ padding: "6px 12px", fontSize: "11px" }} onClick={() => { setNextMockDraft(""); saveNextMock(); }}>Clear</button>
+            </div>
+          ) : <div style={{ fontSize: "12px", color: "#7C8494", marginTop: "6px" }}>No mock scheduled yet.</div>}
+          <div style={{ display: "flex", gap: "8px", marginTop: "10px" }}>
+            <input type="date" value={nextMockDraft} onChange={(e) => setNextMockDraft(e.target.value)} style={{ flex: 1 }} />
+            <button className="btn btn-primary" style={{ padding: "9px 14px", fontSize: "13px" }} onClick={saveNextMock}>Set</button>
+          </div>
+        </div>
+
+        <div className="card">
+          <div className="eyebrow" style={{ marginBottom: "8px" }}>When you study best</div>
+          {bestBucket[1] > 0 ? (
+            <>
+              <div style={{ fontSize: "13px", color: "#DADFE7", marginBottom: "10px" }}>Most of your time lands in the <b style={{ color: "#37E6B4" }}>{bestBucket[0]}</b>.</div>
+              <div style={{ display: "flex", gap: "8px", alignItems: "flex-end", height: "56px" }}>
+                {Object.entries(bucketTotals).map(([b, ms]) => (
+                  <div key={b} style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", gap: "4px" }}>
+                    <div style={{ width: "100%", height: "40px", display: "flex", alignItems: "flex-end" }}><div style={{ width: "100%", height: `${(ms / bucketMax) * 100}%`, minHeight: ms > 0 ? "3px" : 0, background: b === bestBucket[0] ? "#37E6B4" : "#242A34", borderRadius: "3px 3px 0 0" }} /></div>
+                    <div style={{ fontSize: "9px", color: "#5B6270" }}>{b}</div>
+                  </div>
+                ))}
+              </div>
+            </>
+          ) : <div style={{ fontSize: "12px", color: "#7C8494" }}>Log a few sessions to see your pattern.</div>}
+        </div>
+
+        <div className="card">
+          <div className="eyebrow" style={{ marginBottom: "8px" }}>Today's reflection</div>
+          <textarea placeholder="What worked today? What should change tomorrow?" value={reflectionDraft} onChange={(e) => setReflectionDraft(e.target.value)} rows={3} style={{ width: "100%", resize: "vertical" }} />
+          <button className="btn btn-primary" style={{ marginTop: "8px", fontSize: "13px", padding: "8px 14px" }} onClick={saveReflection}>Save reflection</button>
+        </div>
+
+        {manageScheduleOpen && (
+          <div className="modal-overlay" onClick={() => { setManageScheduleOpen(false); setEditingBlockId(null); }}>
+            <div className="modal-card" style={{ maxWidth: "420px" }} onClick={(e) => e.stopPropagation()}>
+              <div style={{ fontWeight: 700, marginBottom: "12px" }}>Daily schedule</div>
+              {(data.schedule || []).length === 0 && <div style={{ fontSize: "13px", color: "#7C8494", marginBottom: "10px" }}>No blocks yet.</div>}
+              <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+                {(data.schedule || []).map((b) => (
+                  <div key={b.id} style={{ border: "1px solid #232A36", borderRadius: "10px", padding: "10px" }}>
+                    {editingBlockId === b.id ? (
+                      <div>
+                        <input value={b.label} onChange={(e) => updateScheduleBlock(b.id, { label: e.target.value })} placeholder="Label" style={{ width: "100%", marginBottom: "8px" }} />
+                        <div style={{ display: "flex", gap: "8px", marginBottom: "8px" }}>
+                          <select value={b.subject} onChange={(e) => updateScheduleBlock(b.id, { subject: e.target.value })} style={{ flex: 1 }}>{SUBJECTS.map((s) => <option key={s} value={s}>{s}</option>)}</select>
+                        </div>
+                        <div style={{ display: "flex", gap: "8px", marginBottom: "8px", alignItems: "center" }}>
+                          <input type="time" value={b.startTime} onChange={(e) => updateScheduleBlock(b.id, { startTime: e.target.value })} style={{ flex: 1 }} />
+                          <span style={{ color: "#7C8494", fontSize: "12px" }}>to</span>
+                          <input type="time" value={b.endTime} onChange={(e) => updateScheduleBlock(b.id, { endTime: e.target.value })} style={{ flex: 1 }} />
+                        </div>
+                        <div style={{ display: "flex", gap: "4px", marginBottom: "10px" }}>
+                          {DAY_LETTERS.map((letter, idx) => (
+                            <button key={idx} onClick={() => toggleBlockDay(b.id, idx)} title={DAY_NAMES[idx]} style={{ width: "28px", height: "28px", borderRadius: "8px", border: "1px solid #2A3140", background: b.days.includes(idx) ? "#37E6B4" : "transparent", color: b.days.includes(idx) ? "#04140F" : "#7C8494", fontSize: "11px", fontWeight: 700, cursor: "pointer" }}>{letter}</button>
+                          ))}
+                        </div>
+                        <div style={{ display: "flex", gap: "8px" }}>
+                          <button className="btn btn-primary" style={{ flex: 1, padding: "7px 0", fontSize: "12px" }} onClick={() => setEditingBlockId(null)}>Done</button>
+                          <button className="x-btn" style={{ fontSize: "18px" }} onClick={() => requestDeleteBlock(b.id)}>×</button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div onClick={() => setEditingBlockId(b.id)} style={{ cursor: "pointer" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                          <span style={{ fontSize: "13px", fontWeight: 600, color: subjectColor(b.subject, data.customSubjects) }}>{b.label}</span>
+                          <span style={{ fontSize: "11px", color: "#7C8494" }}>{b.startTime}–{b.endTime}</span>
+                        </div>
+                        <div style={{ fontSize: "10.5px", color: "#5B6270", marginTop: "4px" }}>{b.days.length === 7 ? "Every day" : b.days.map((d) => DAY_LETTERS[d]).join(" ")}</div>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+              <button className="btn btn-outline" style={{ width: "100%", marginTop: "12px" }} onClick={addScheduleBlock}>+ Add block</button>
+              <button className="btn btn-primary" style={{ width: "100%", marginTop: "8px" }} onClick={() => { setManageScheduleOpen(false); setEditingBlockId(null); }}>Done</button>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  function renderTimerTab() {
+    return (
+      <div>
+        <div className="card hero-card">
+          {celebrate && <div className="celebrate-flash" />}
+          <div style={{ textAlign: "center", position: "relative" }}>
+            <div className={`mono${running && goalPct > 15 ? " thump" : ""}`} style={{ fontSize: "clamp(34px, 9vw, 64px)", fontWeight: 700, letterSpacing: "0.01em", animationName: running && goalPct > 15 ? "thump" : "none", animationDuration: `${pulseDuration}s`, animationTimingFunction: "ease-in-out", animationIterationCount: "infinite", color: running && goalPct >= 60 ? pulseColor : "#EDEFF3", transition: "color 0.6s ease" }}>
+              {clock.h}:{clock.m}:{clock.s}<span style={{ fontSize: "0.5em", color: "#7C8494" }}>.{clock.ms}</span>
+            </div>
+            <EcgWidget running={running} pulseColor={pulseColor} pulseDuration={pulseDuration} goalPct={goalPct} />
+            {running && goalPct >= 85 && <div style={{ fontSize: "11px", color: pulseColor, marginTop: "2px", fontWeight: 600 }}>{goalPct >= 100 ? "Goal smashed — keep the streak alive 🔥" : "Almost at today's goal!"}</div>}
+
+            {!pendingSession && (
+              <div style={{ display: "flex", gap: "10px", justifyContent: "center", flexWrap: "wrap", marginTop: "10px" }}>
+                <button className="btn btn-primary" onClick={handleStartPause}>{running ? "Pause" : elapsedMs > 0 ? "Resume" : "Start"}</button>
+                <button className="btn btn-outline" onClick={handleLap} disabled={!running}>Lap</button>
+                <button className="btn btn-amber" onClick={handleStop} disabled={elapsedMs <= 0}>Stop</button>
+                <button className="btn btn-danger" onClick={requestReset} disabled={running || elapsedMs <= 0}>Reset</button>
+              </div>
+            )}
+            <div style={{ display: "flex", gap: "8px", justifyContent: "center", marginTop: "10px" }}>
+              <button className="btn btn-outline" style={{ fontSize: "12px", padding: "6px 12px" }} onClick={() => setFocusMode(true)}>Big view</button>
+              <button className="btn btn-outline" style={{ fontSize: "12px", padding: "6px 12px" }} onClick={toggleRotate}>{forceLandscape ? "Undo rotate" : "Rotate view"}</button>
+            </div>
+          </div>
+
+          {!pendingSession && (
+            <div style={{ marginTop: "16px" }}>
+              <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "center", justifyContent: "center" }}>
+                <select value={subject} onChange={(e) => { if (e.target.value === "__add__") setShowAddSubject(true); else setSubject(e.target.value); }}>
+                  {SUBJECTS.map((s) => <option key={s} value={s}>{s}</option>)}
+                  <option value="__add__">+ Add subject…</option>
+                </select>
+                <input placeholder="Lap tag — e.g. Organic: Alkenes" value={tagText} onChange={(e) => setTagText(e.target.value)} style={{ minWidth: "200px", flex: 1 }} />
+              </div>
+              {showAddSubject && (
+                <div style={{ display: "flex", gap: "8px", marginTop: "8px", justifyContent: "center" }}>
+                  <input autoFocus placeholder="New subject name" value={newSubjectInput} onChange={(e) => setNewSubjectInput(e.target.value)} style={{ flex: "1 1 160px" }} />
+                  <button className="btn btn-primary" style={{ padding: "8px 14px", fontSize: "13px" }} onClick={addCustomSubject}>Add</button>
+                  <button className="btn btn-outline" style={{ padding: "8px 14px", fontSize: "13px" }} onClick={() => { setShowAddSubject(false); setNewSubjectInput(""); }}>Cancel</button>
+                </div>
+              )}
+              {(data.customSubjects || []).length > 0 && (
+                <div style={{ textAlign: "center", marginTop: "8px" }}>
+                  <button onClick={() => setManageSubjectsOpen(true)} style={{ background: "none", border: "none", color: "#5B6270", fontSize: "11px", cursor: "pointer", textDecoration: "underline" }}>Manage subjects</button>
+                </div>
+              )}
+              {topTags.length > 0 && (
+                <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", justifyContent: "center", marginTop: "10px" }}>
+                  {topTags.map((t) => <button key={t} onClick={() => setTagText(t)} className="chip-btn">{t}</button>)}
+                </div>
+              )}
+              {showInterleaveNudge && (
+                <div className="notice notice-amber" style={{ marginTop: "10px", fontSize: "12px" }}>
+                  3 {subject} sessions in a row — mixing subjects (interleaving) helps retention more than blocking one topic.
+                </div>
+              )}
+            </div>
+          )}
+
+          {showStopGuard && (
+            <div className="notice notice-amber" style={{ marginTop: "14px" }}>
+              <div>This session's been running {formatDuration(elapsedMs)} straight — still at it, or did Stop get missed?</div>
+              <div style={{ display: "flex", gap: "8px", marginTop: "8px" }}>
+                <button className="btn btn-amber" style={{ padding: "6px 12px", fontSize: "12px" }} onClick={handleStop}>Stop & log it</button>
+                <button className="btn btn-outline" style={{ padding: "6px 12px", fontSize: "12px" }} onClick={() => setGuardDismissed(true)}>Still going</button>
+              </div>
+            </div>
+          )}
+
+          {revisionQueue.length > 0 && (
+            <div onClick={() => setActiveTab("dashboard")} className="notice notice-amber" style={{ marginTop: "14px", cursor: "pointer" }}>
+              {revisionQueue.length} chapter{revisionQueue.length === 1 ? "" : "s"} due for revision today — tap to review
+            </div>
+          )}
+
+          {laps.length > 0 && !pendingSession && (
+            <div style={{ marginTop: "16px", borderTop: "1px solid #1C212B", paddingTop: "12px" }}>
+              {laps.slice().reverse().map((l, idx) => (
+                <div key={l.id}>
+                  {editingLapId === l.id ? <LapEditor lap={l} subjects={SUBJECTS} onSave={saveLapEdit} onCancel={() => setEditingLapId(null)} /> : (
+                    <div className="lap-row">
+                      <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0, cursor: "pointer" }} onClick={() => setEditingLapId(l.id)}>
+                        <span style={{ color: "#5B6270", width: "20px" }}>{laps.length - idx}</span>
+                        <span className="subject-chip" style={{ background: subjectColor(l.subject, data.customSubjects) + "22", color: subjectColor(l.subject, data.customSubjects) }}>{l.subject}</span>
+                        <span style={{ color: "#B7BECC", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{l.tag || "—"}</span>
+                      </div>
+                      <span style={{ display: "flex", alignItems: "center", gap: "8px", flexShrink: 0, marginLeft: "10px" }}>
+                        <span className="mono" style={{ color: "#7C8494" }}>+{formatClock(l.splitMs).m}:{formatClock(l.splitMs).s}</span>
+                        <button onClick={() => requestDeleteLap(l.id)} className="x-btn">×</button>
+                      </span>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {pendingSession && (
+            <div style={{ marginTop: "16px", borderTop: "1px solid #1C212B", paddingTop: "16px" }}>
+              <div className="eyebrow" style={{ marginBottom: "8px" }}>Session logged — {formatDuration(pendingSession.totalMs)}. Add a description before saving.</div>
+              <textarea autoFocus placeholder="What did you cover?" value={description} onChange={(e) => setDescription(e.target.value)} rows={3} style={{ width: "100%", resize: "vertical" }} />
+              <div style={{ display: "flex", gap: "10px", marginTop: "10px" }}>
+                <button className="btn btn-primary" onClick={confirmSave}>Save to log</button>
+                <button className="btn btn-outline" onClick={discardSession}>Discard session</button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="card">
+          <div className="eyebrow">Today's progress</div>
+          <div style={{ display: "flex", alignItems: "baseline", gap: "8px", marginTop: "6px", flexWrap: "wrap" }}>
+            <span className="mono" style={{ fontSize: "22px", fontWeight: 700 }}>{formatDuration(todaysTotalMs)}</span>
+            <span style={{ color: "#7C8494", fontSize: "13px" }}>of <input type="number" value={goalDraft} min={1} max={16} onChange={(e) => setGoalDraft(e.target.value)} onBlur={saveGoal} style={{ width: "48px", padding: "2px 6px", fontSize: "13px", textAlign: "center" }} /> h goal</span>
+            {isRestToday && <span className="subject-chip" style={{ background: "#6FA8FF22", color: "#6FA8FF" }}>Rest day</span>}
+          </div>
+          <div className="bar-track" style={{ marginTop: "10px" }}><div className="bar-fill" style={{ width: `${goalPct}%`, background: goalPct >= 100 ? "#37E6B4" : "#6FA8FF" }} /></div>
+          <div style={{ marginTop: "16px" }}>
+            {SUBJECTS.map((s) => (
+              <div key={s} style={{ marginBottom: "8px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "12px", marginBottom: "3px" }}><span style={{ color: subjectColor(s, data.customSubjects) }}>{s}</span><span className="mono" style={{ color: "#7C8494" }}>{formatDuration(subjectTotalsToday[s])}</span></div>
+                <div className="bar-track"><div className="bar-fill" style={{ width: `${(subjectTotalsToday[s] / subjectMax) * 100}%`, background: subjectColor(s, data.customSubjects) }} /></div>
+              </div>
+            ))}
+          </div>
+          <button className="btn btn-outline" style={{ marginTop: "6px", fontSize: "12px", padding: "7px 14px" }} onClick={toggleRestDay}>{isRestToday ? "Unmark rest day" : "Mark today as rest day"}</button>
+        </div>
+
+        <div className="card">
+          <div className="eyebrow">Pace check</div>
+          <div style={{ display: "flex", gap: "22px", flexWrap: "wrap", marginTop: "8px" }}>
+            <div><div className="mono" style={{ fontSize: "19px", fontWeight: 700 }}>{avgHoursPerDay.toFixed(1)}h<span style={{ fontSize: "11px", color: "#7C8494", fontWeight: 400 }}>/day avg</span></div><div style={{ color: "#7C8494", fontSize: "11px", marginTop: "2px" }}>since first session</div></div>
+            {projectedHoursAtCurrentPace !== null && <div><div className="mono" style={{ fontSize: "19px", fontWeight: 700, color: "#6FA8FF" }}>~{projectedHoursAtCurrentPace}h</div><div style={{ color: "#7C8494", fontSize: "11px", marginTop: "2px" }}>projected by May 1, 2027</div></div>}
+            <div><div className="mono" style={{ fontSize: "19px", fontWeight: 700, color: "#37E6B4" }}>~{projectedHoursAtGoalPace}h</div><div style={{ color: "#7C8494", fontSize: "11px", marginTop: "2px" }}>if goal hit daily</div></div>
+          </div>
+        </div>
+
+        <div className="card">
+          <div style={{ display: "flex", gap: "10px" }}>
+            <button className="btn btn-outline" onClick={exportData} style={{ flex: 1, fontSize: "13px" }}>Export backup</button>
+            <button className="btn btn-outline" onClick={triggerImport} style={{ flex: 1, fontSize: "13px" }}>Import backup</button>
+            <input ref={importInputRef} type="file" accept="application/json" onChange={handleImportFile} style={{ display: "none" }} />
+          </div>
+          {importMsg && <div style={{ fontSize: "12px", color: importMsg.toLowerCase().includes("restored") ? "#37E6B4" : "#F0607A", marginTop: "8px" }}>{importMsg}</div>}
+        </div>
+
+        {manageSubjectsOpen && (
+          <div className="modal-overlay" onClick={() => setManageSubjectsOpen(false)}>
+            <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+              <div style={{ fontWeight: 700, marginBottom: "12px" }}>Manage subjects</div>
+              {(data.customSubjects || []).length === 0 && <div style={{ fontSize: "13px", color: "#7C8494" }}>No custom subjects yet.</div>}
+              {(data.customSubjects || []).map((s) => (
+                <div key={s} style={{ display: "flex", gap: "6px", alignItems: "center", marginBottom: "8px" }}>
+                  <input placeholder={s} value={renameDrafts[s] !== undefined ? renameDrafts[s] : ""} onChange={(e) => setRenameDrafts({ ...renameDrafts, [s]: e.target.value })} style={{ flex: 1 }} />
+                  <button className="btn btn-outline" style={{ padding: "6px 10px", fontSize: "12px" }} onClick={() => renameCustomSubject(s)}>Rename</button>
+                  <button className="x-btn" style={{ fontSize: "18px" }} onClick={() => deleteCustomSubject(s)}>×</button>
+                </div>
+              ))}
+              <button className="btn btn-outline" style={{ width: "100%", marginTop: "8px" }} onClick={() => setManageSubjectsOpen(false)}>Close</button>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  function renderExamTab() {
+    const remainingMs = Math.max(0, EXAM_DURATION_MS - examElapsedMs);
+    const rc = formatClock(remainingMs);
+    return (
+      <div>
+        {examPhase === "idle" && (
+          <div className="card hero-card">
+            <div className="eyebrow">No Mercy — full exam simulation</div>
+            <div style={{ fontSize: "13px", color: "#9AA2B0", marginTop: "8px", lineHeight: 1.5 }}>
+              A real 3-hour countdown, exactly like the actual paper. When time's up (or you submit early), you'll log correct/incorrect/unattempted per subject, time spent per subject, and what went wrong — then get a score prediction.
+            </div>
+            <button className="btn btn-danger" style={{ width: "100%", marginTop: "16px", background: "#F0607A", color: "#1A0A0D", border: "none" }} onClick={startExam}>Start 3-hour test</button>
+          </div>
+        )}
+
+        {examPhase === "running" && (
+          <div className="card hero-card">
+            <div style={{ textAlign: "center" }}>
+              <div className="eyebrow">Time remaining</div>
+              <div className="mono" style={{ fontSize: "clamp(38px, 10vw, 68px)", fontWeight: 700, marginTop: "6px", color: remainingMs < 600000 ? "#F0607A" : "#EDEFF3" }}>{rc.h}:{rc.m}:{rc.s}</div>
+              <div style={{ display: "flex", gap: "10px", justifyContent: "center", flexWrap: "wrap", marginTop: "16px" }}>
+                <button className="btn btn-primary" onClick={examRunning ? pauseExam : startExam}>{examRunning ? "Pause" : "Resume"}</button>
+                <button className="btn btn-danger" style={{ background: "#F0607A", color: "#1A0A0D", border: "none" }} onClick={requestSubmitExam}>Submit test</button>
+                <button className="btn btn-outline" onClick={requestCancelExam}>Cancel</button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {examPhase === "entry" && examEntry === null && (
+          <div className="card hero-card" style={{ textAlign: "center" }}>
+            <div className="eyebrow">Test finished — {formatDuration(examElapsedMs)} used</div>
+            <div style={{ fontSize: "13px", color: "#9AA2B0", marginTop: "8px" }}>Enter your results while it's fresh.</div>
+            <button className="btn btn-primary" style={{ width: "100%", marginTop: "14px" }} onClick={beginExamEntry}>Enter results</button>
+          </div>
+        )}
+
+        {examPhase === "entry" && examEntry !== null && (
+          <div className="card">
+            <div className="eyebrow" style={{ marginBottom: "10px" }}>Score entry</div>
+            {["Physics", "Chemistry", "Biology"].map((s) => (
+              <div key={s} style={{ marginBottom: "16px", paddingBottom: "14px", borderBottom: "1px solid #1C212B" }}>
+                <div style={{ fontSize: "13px", fontWeight: 700, color: SUBJECT_COLOR[s], marginBottom: "8px" }}>{s} <span style={{ color: "#5B6270", fontWeight: 400, fontSize: "11px" }}>({NEET_SUBJECT_QUESTIONS[s]} questions)</span></div>
+                <div style={{ display: "flex", gap: "8px", marginBottom: "8px" }}>
+                  <input type="number" min="0" placeholder="Correct" value={examEntry[s].correct} onChange={(e) => setExamEntry({ ...examEntry, [s]: { ...examEntry[s], correct: e.target.value } })} style={{ flex: 1 }} />
+                  <input type="number" min="0" placeholder="Incorrect" value={examEntry[s].incorrect} onChange={(e) => setExamEntry({ ...examEntry, [s]: { ...examEntry[s], incorrect: e.target.value } })} style={{ flex: 1 }} />
+                  <input type="number" min="0" placeholder="Skipped" value={examEntry[s].unattempted} onChange={(e) => setExamEntry({ ...examEntry, [s]: { ...examEntry[s], unattempted: e.target.value } })} style={{ flex: 1 }} />
+                </div>
+                <input type="number" min="0" placeholder="Minutes spent on this subject" value={examEntry.subjectTime[s]} onChange={(e) => setExamEntry({ ...examEntry, subjectTime: { ...examEntry.subjectTime, [s]: e.target.value } })} style={{ width: "100%", marginBottom: "8px" }} />
+                <input placeholder="What went wrong here? (optional)" value={examEntry.errorNotes[s]} onChange={(e) => setExamEntry({ ...examEntry, errorNotes: { ...examEntry.errorNotes, [s]: e.target.value } })} style={{ width: "100%" }} />
+              </div>
+            ))}
+            <button className="btn btn-primary" style={{ width: "100%" }} onClick={submitExamEntry}>Save test</button>
+          </div>
+        )}
+
+        {latestExamTest && examPhase === "idle" && (() => {
+          const band = predictionBand(latestExamTest.totalMarks);
+          return (
+            <div className="card">
+              <div className="eyebrow" style={{ marginBottom: "10px" }}>Score prediction — based on your last test</div>
+              <div style={{ display: "flex", gap: "10px" }}>
+                <div style={{ flex: 1, textAlign: "center", background: "#0D0F13", borderRadius: "10px", padding: "12px 6px" }}><div style={{ fontSize: "10px", color: "#7C8494", textTransform: "uppercase" }}>Easy paper</div><div className="mono" style={{ fontSize: "18px", fontWeight: 700, marginTop: "4px" }}>{band.easy}</div></div>
+                <div style={{ flex: 1, textAlign: "center", background: "#0D0F13", borderRadius: "10px", padding: "12px 6px", border: "1px solid #37E6B455" }}><div style={{ fontSize: "10px", color: "#37E6B4", textTransform: "uppercase" }}>Medium</div><div className="mono" style={{ fontSize: "18px", fontWeight: 700, marginTop: "4px", color: "#37E6B4" }}>{band.medium}</div></div>
+                <div style={{ flex: 1, textAlign: "center", background: "#0D0F13", borderRadius: "10px", padding: "12px 6px" }}><div style={{ fontSize: "10px", color: "#7C8494", textTransform: "uppercase" }}>Hard paper</div><div className="mono" style={{ fontSize: "18px", fontWeight: 700, marginTop: "4px" }}>{band.hard}</div></div>
+              </div>
+              <div style={{ fontSize: "10.5px", color: "#5B6270", marginTop: "10px" }}>Rough estimate (±5%) — real papers vary more than this. Rank matters more than raw score; cutoffs shift with difficulty.</div>
+              <div style={{ marginTop: "14px", display: "flex", gap: "6px" }}>
+                {["Physics", "Chemistry", "Biology"].map((s) => (
+                  <div key={s} style={{ flex: 1, textAlign: "center" }}>
+                    <div style={{ fontSize: "10px", color: SUBJECT_COLOR[s] }}>{s}</div>
+                    <div className="mono" style={{ fontSize: "13px", fontWeight: 700 }}>{latestExamTest.accuracyPct[s] != null ? `${latestExamTest.accuracyPct[s]}%` : "—"}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
+
+        {examTestsSorted.length > 0 && examPhase === "idle" && (
+          <div className="card">
+            <div className="eyebrow" style={{ marginBottom: "10px" }}>No Mercy test history</div>
+            <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+              {examTestsSorted.map((t) => (
+                <div key={t.id} style={{ background: "#0D0F13", border: "1px solid #1C212B", borderRadius: "10px", padding: "10px 12px" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <span style={{ fontSize: "12.5px", fontWeight: 600 }}>{dateLabel(t.date)}</span>
+                    <span style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                      <span className="mono" style={{ color: "#37E6B4", fontWeight: 700 }}>{t.totalMarks}/720</span>
+                      <button onClick={() => requestDeleteExamTest(t.id)} className="x-btn">×</button>
+                    </span>
+                  </div>
+                  <div style={{ display: "flex", gap: "10px", marginTop: "6px" }}>
+                    {["Physics", "Chemistry", "Biology"].map((s) => <span key={s} style={{ fontSize: "10.5px", color: SUBJECT_COLOR[s] }}>{s} {t.breakdown[s]}</span>)}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+
+  function renderChaptersTab() {
+    const searching = chapterSearch.trim().length > 0;
+    return (
+      <div className="card">
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+          <div className="eyebrow">Syllabus coverage (weighted by yield)</div>
+          <span className="mono" style={{ fontSize: "13px", color: "#37E6B4" }}>{overallSyllabusPct}%</span>
+        </div>
+        <div className="bar-track" style={{ marginTop: "10px" }}><div className="bar-fill" style={{ width: `${overallSyllabusPct}%`, background: "#37E6B4" }} /></div>
+        <div className="legend-row">
+          {STATUS_ORDER.map((s) => <span key={s} className="legend-item"><span className="legend-dot" style={{ background: STATUS_COLOR[s] }} />{STATUS_LABEL[s]}</span>)}
+          <span style={{ width: "1px", background: "#242A34", alignSelf: "stretch" }} />
+          {["High", "Medium", "Low"].map((w) => <span key={w} className="legend-item"><span className="legend-dot" style={{ background: WEIGHT_COLOR[w] }} />{w} yield</span>)}
+        </div>
+        <input placeholder="Search chapters…" value={chapterSearch} onChange={(e) => setChapterSearch(e.target.value)} style={{ width: "100%", marginTop: "12px" }} />
+
+        {revisionQueue.length > 0 && (
+          <div className="notice notice-amber" style={{ marginTop: "12px" }}>
+            <div style={{ marginBottom: "6px", fontWeight: 700 }}>{revisionQueue.length} chapter{revisionQueue.length === 1 ? "" : "s"} due for revision:</div>
+            <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+              {revisionQueue.slice(0, 6).map((r) => (
+                <div key={`${r.subj}::${r.ch}`} style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <span style={{ fontSize: "12px" }}>{r.ch}</span>
+                  <button className="btn btn-amber" style={{ padding: "3px 10px", fontSize: "11px" }} onClick={() => setRevisionPrompt({ subj: r.subj, ch: r.ch })}>Done ✓</button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div style={{ marginTop: "16px", display: "flex", flexDirection: "column", gap: "16px" }}>
+          {Object.entries(SYLLABUS).map(([subj, chapters]) => {
+            const stat = syllabusStats[subj];
+            const filtered = searching ? chapters.filter((c) => c.name.toLowerCase().includes(chapterSearch.toLowerCase())) : chapters;
+            const isOpen = searching ? filtered.length > 0 : chaptersOpen[subj];
+            const hoursIn = (subjectAllTimeMs[subj] || 0) / 3600000;
+            return (
+              <div key={subj}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", cursor: "pointer" }} onClick={() => setChaptersOpen({ ...chaptersOpen, [subj]: !chaptersOpen[subj] })}>
+                  <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                    <ProgressRing pct={stat.pct} color={SUBJECT_COLOR[subj]} size={36} stroke={4} />
+                    <span style={{ fontSize: "13px", fontWeight: 700, color: SUBJECT_COLOR[subj] }}>{subj}</span>
+                  </div>
+                  <span className="mono" style={{ fontSize: "11px", color: "#7C8494" }}>{stat.completed}/{stat.total} · {hoursIn.toFixed(0)}h {isOpen ? "▲" : "▼"}</span>
+                </div>
+                {isOpen && (
+                  <div className="chapter-grid">
+                    {filtered.map((c) => {
+                      const key = `${subj}::${c.name}`;
+                      const entry = data.syllabus[key] || { status: "not_started" };
+                      const isDue = entry.nextDue && entry.nextDue <= todayKey();
+                      return (
+                        <button key={key} className="chapter-tile" title={`${c.name} — ${STATUS_LABEL[entry.status]} · ${c.weight} yield`} onClick={() => setChapterModal({ subj, ch: c.name })} style={{ background: STATUS_COLOR[entry.status] + "26", borderColor: STATUS_COLOR[entry.status] + "66", color: STATUS_COLOR[entry.status] }}>
+                          {chapterAbbr(c.name)}
+                          <span className="tile-weight-dot" style={{ background: WEIGHT_COLOR[c.weight] }} />
+                          {isDue && <span className="tile-dot" />}
+                        </button>
+                      );
+                    })}
+                    {filtered.length === 0 && <div style={{ fontSize: "12px", color: "#7C8494" }}>No chapters match.</div>}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {chapterModal && (() => {
+          const key = `${chapterModal.subj}::${chapterModal.ch}`;
+          const entry = data.syllabus[key] || { status: "not_started", confidence: 0 };
+          const weight = SYLLABUS[chapterModal.subj].find((c) => c.name === chapterModal.ch)?.weight;
+          return (
+            <div className="modal-overlay" onClick={() => setChapterModal(null)}>
+              <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "4px" }}>
+                  <span style={{ fontSize: "11px", color: SUBJECT_COLOR[chapterModal.subj] }}>{chapterModal.subj}</span>
+                  <span style={{ fontSize: "10px", color: WEIGHT_COLOR[weight], fontWeight: 700, textTransform: "uppercase" }}>{weight} yield</span>
+                </div>
+                <div style={{ fontWeight: 700, marginBottom: "14px" }}>{chapterModal.ch}</div>
+                <div className="eyebrow" style={{ marginBottom: "6px" }}>Status</div>
+                <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginBottom: "16px" }}>
+                  {STATUS_ORDER.map((s) => (
+                    <button key={s} onClick={() => setChapterStatusDirect(chapterModal.subj, chapterModal.ch, s)} className="chip-btn" style={entry.status === s ? { background: STATUS_COLOR[s] + "33", color: STATUS_COLOR[s], borderColor: STATUS_COLOR[s] } : {}}>{STATUS_LABEL[s]}</button>
+                  ))}
+                </div>
+                <div className="eyebrow" style={{ marginBottom: "6px" }}>Confidence</div>
+                <Stars value={entry.confidence || 0} onSet={(n) => setChapterConfidence(chapterModal.subj, chapterModal.ch, n)} size={22} />
+                {entry.nextDue && (
+                  <div style={{ fontSize: "11px", color: "#7C8494", marginTop: "14px" }}>
+                    Next revision: {entry.nextDue <= todayKey() ? <span style={{ color: "#F5A85C" }}>due now</span> : dateLabel(entry.nextDue)}
+                    {entry.status !== "not_started" && <button className="btn btn-outline" style={{ marginLeft: "8px", padding: "3px 10px", fontSize: "10.5px" }} onClick={() => { setChapterModal(null); setRevisionPrompt({ subj: chapterModal.subj, ch: chapterModal.ch }); }}>Revise now</button>}
+                  </div>
+                )}
+                <button className="btn btn-outline" style={{ width: "100%", marginTop: "16px" }} onClick={() => setChapterModal(null)}>Close</button>
+              </div>
+            </div>
+          );
+        })()}
+      </div>
+    );
+  }
+
+  function renderScoresTab() {
+    return (
+      <div>
+        {weakest && (
+          <div className="card-insight" style={{ borderColor: "#F0607A55" }}>
+            <div className="insight-head"><span className="insight-icon" style={{ background: "#F0607A22", color: "#F0607A" }}>▼</span><div><div className="insight-title">{weakest[0]} — weakest, {weakest[1]}% avg</div><div className="insight-sub">Based on tests with a subject breakdown</div></div></div>
+          </div>
+        )}
+
+        <div className="card">
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+            <div className="eyebrow">Test scores</div>
+            {latestScore && (
+              <span className="mono" style={{ fontSize: "12px", color: "#7C8494" }}>
+                Latest: {latestScore.marks}/{latestScore.outOf}
+                {scoreDelta !== null && <span style={{ color: scoreDelta >= 0 ? "#37E6B4" : "#F0607A", marginLeft: "6px" }}>{scoreDelta >= 0 ? "▲" : "▼"} {Math.abs(scoreDelta)}{scoreDeltaPct !== null ? ` (${scoreDeltaPct >= 0 ? "+" : ""}${scoreDeltaPct}%)` : ""}</span>}
+              </span>
+            )}
+          </div>
+          <div style={{ marginTop: "10px" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", fontSize: "12px" }}><span style={{ color: "#7C8494" }}>Tests taken</span><span className="mono" style={{ color: "#37E6B4" }}>{testsTakenCount}/{TEST_GOAL}</span></div>
+            <div className="bar-track" style={{ marginTop: "4px" }}><div className="bar-fill" style={{ width: `${testGoalPct}%`, background: "#37E6B4" }} /></div>
+          </div>
+          {testScores.length > 0 && (
+            <div style={{ display: "flex", alignItems: "flex-end", gap: "6px", height: "70px", marginTop: "16px" }}>
+              {testScores.map((s) => (
+                <div key={s.id} title={`${s.marks}/${s.outOf} — ${dateLabel(s.date)}`} style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", gap: "4px" }}>
+                  <div style={{ width: "100%", height: "54px", display: "flex", alignItems: "flex-end" }}><div style={{ width: "100%", height: `${(s.marks / scoreMax) * 100}%`, minHeight: "3px", background: s.id === (latestScore && latestScore.id) ? "#37E6B4" : "#6FA8FF", borderRadius: "3px 3px 0 0" }} /></div>
+                  <div style={{ fontSize: "9px", color: "#5B6270" }}>{dateLabel(s.date).split(" ")[1]}</div>
+                </div>
+              ))}
+            </div>
+          )}
+          <div style={{ display: "flex", gap: "8px", marginTop: "16px", flexWrap: "wrap", alignItems: "center" }}>
+            <input type="date" value={scoreDraft.date} onChange={(e) => setScoreDraft({ ...scoreDraft, date: e.target.value })} style={{ flex: "1 1 130px" }} />
+            {!showBreakdownInput && <input type="number" min="0" placeholder="Total marks" value={scoreDraft.marks} onChange={(e) => setScoreDraft({ ...scoreDraft, marks: e.target.value })} style={{ width: "100px" }} />}
+            <input type="number" min="1" placeholder="Out of" value={scoreDraft.outOf} onChange={(e) => setScoreDraft({ ...scoreDraft, outOf: e.target.value })} style={{ width: "80px" }} />
+            <input type="number" min="0" max="100" placeholder="Percentile" value={scoreDraft.percentile} onChange={(e) => setScoreDraft({ ...scoreDraft, percentile: e.target.value })} style={{ width: "90px" }} />
+            <input placeholder="Notes" value={scoreDraft.notes} onChange={(e) => setScoreDraft({ ...scoreDraft, notes: e.target.value })} style={{ flex: "1 1 140px" }} />
+            <button className="btn btn-outline" style={{ padding: "9px 12px", fontSize: "12px" }} onClick={() => setShowBreakdownInput(!showBreakdownInput)}>{showBreakdownInput ? "Hide breakdown" : "+ Subject breakdown"}</button>
+          </div>
+          {showBreakdownInput && (
+            <div style={{ display: "flex", gap: "8px", marginTop: "8px", flexWrap: "wrap" }}>
+              <input type="number" min="0" placeholder="Physics /180" value={scoreDraft.physicsMarks} onChange={(e) => setScoreDraft({ ...scoreDraft, physicsMarks: e.target.value })} style={{ flex: "1 1 100px" }} />
+              <input type="number" min="0" placeholder="Chemistry /180" value={scoreDraft.chemMarks} onChange={(e) => setScoreDraft({ ...scoreDraft, chemMarks: e.target.value })} style={{ flex: "1 1 100px" }} />
+              <input type="number" min="0" placeholder="Biology /360" value={scoreDraft.bioMarks} onChange={(e) => setScoreDraft({ ...scoreDraft, bioMarks: e.target.value })} style={{ flex: "1 1 100px" }} />
+            </div>
+          )}
+          {scoreError && <div style={{ color: "#F0607A", fontSize: "12px", marginTop: "8px" }}>{scoreError}</div>}
+          <button className="btn btn-primary" style={{ padding: "9px 16px", marginTop: "10px", width: "100%" }} onClick={addTestScore}>Add score</button>
+        </div>
+
+        {last3Tests.length >= 2 && (
+          <div className="card" style={{ overflowX: "auto" }}>
+            <div className="eyebrow" style={{ marginBottom: "10px" }}>Last {last3Tests.length} tests compared</div>
+            <table className="compare-table">
+              <thead><tr><th></th>{last3Tests.map((s) => <th key={s.id}>{dateLabel(s.date)}</th>)}</tr></thead>
+              <tbody>
+                {["Physics", "Chemistry", "Biology"].map((subj) => (
+                  <tr key={subj}><td style={{ color: SUBJECT_COLOR[subj] }}>{subj}</td>{last3Tests.map((s) => <td key={s.id} className="mono">{s.breakdown ? s.breakdown[subj] : "—"}</td>)}</tr>
+                ))}
+                <tr><td style={{ color: "#7C8494" }}>Percentile</td>{last3Tests.map((s) => <td key={s.id} className="mono">{s.percentile != null ? s.percentile : "—"}</td>)}</tr>
+                <tr className="total-row"><td>Total</td>{last3Tests.map((s) => <td key={s.id} className="mono">{s.marks}/{s.outOf}</td>)}</tr>
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {breakdownScores.length >= 2 && (
+          <div className="card">
+            <div className="eyebrow" style={{ marginBottom: "10px" }}>Subject trend (first vs latest breakdown)</div>
+            {["Physics", "Chemistry", "Biology"].map((subj) => {
+              const t = subjectTrend(subj);
+              if (!t) return null;
+              const color = t.direction === "up" ? "#37E6B4" : t.direction === "down" ? "#F0607A" : "#7C8494";
+              const label = t.direction === "up" ? "Getting stronger" : t.direction === "down" ? "Getting weaker" : "Steady";
+              return (
+                <div key={subj} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 0", borderBottom: "1px solid #1C212B" }}>
+                  <span style={{ fontSize: "13px", color: SUBJECT_COLOR[subj] }}>{subj}</span>
+                  <span style={{ fontSize: "12px", color }}>{t.direction === "up" ? "▲" : t.direction === "down" ? "▼" : "—"} {Math.abs(t.diff)} marks · {label}</span>
+                </div>
+              );
+            })}
+            {chemTrend.length >= 2 && (
+              <div style={{ marginTop: "14px" }}>
+                <div className="eyebrow" style={{ marginBottom: "6px", color: "#F5A85C" }}>Chemistry over time</div>
+                <div style={{ display: "flex", alignItems: "flex-end", gap: "6px", height: "44px" }}>
+                  {chemTrend.map((s) => <div key={s.id} title={`${s.breakdown.Chemistry}/180`} style={{ flex: 1, height: "100%", display: "flex", alignItems: "flex-end" }}><div style={{ width: "100%", height: `${(s.breakdown.Chemistry / chemMax) * 100}%`, minHeight: "3px", background: "#F5A85C", borderRadius: "3px 3px 0 0" }} /></div>)}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {testScores.length > 0 && (
+          <div className="card">
+            <div className="eyebrow" style={{ marginBottom: "10px" }}>All tests</div>
+            <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+              {testScores.slice().reverse().map((s) => (
+                <div key={s.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "12px", padding: "4px 0", borderBottom: "1px solid #1C212B" }}>
+                  <span style={{ color: "#B7BECC" }}>{dateLabel(s.date)}{s.percentile != null ? ` · ${s.percentile}%ile` : ""}{s.notes ? ` — ${s.notes}` : ""}{s.breakdown && <span style={{ color: "#5B6270", marginLeft: "6px" }}>(P {s.breakdown.Physics} · C {s.breakdown.Chemistry} · B {s.breakdown.Biology})</span>}</span>
+                  <span style={{ display: "flex", alignItems: "center", gap: "10px" }}><span className="mono" style={{ color: "#7C8494" }}>{s.marks}/{s.outOf}</span><button onClick={() => requestDeleteScore(s.id)} className="x-btn">×</button></span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  function renderWeeklyTab() {
+    const draft = weeklyTargetsDraft || wt;
+    const thisWeekHours = thisWeekMs / 3600000;
+    const totalPct = draft.totalHours ? Math.min(100, Math.round((thisWeekHours / draft.totalHours) * 100)) : 0;
+    return (
+      <div>
+        <div className="card-insight" style={{ borderColor: "#8B7CF655" }}>
+          <div className="insight-head">
+            <span className="insight-icon" style={{ background: "#8B7CF622", color: "#8B7CF6" }}>♡</span>
+            <div><div className="insight-title">Stay connected this week</div><div className="insight-sub">Long solo study stretches add up quietly. Make time for one real conversation with someone who isn't about NEET.</div></div>
+          </div>
+        </div>
+
+        <div className="card">
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+            <div className="eyebrow">Weekly targets</div>
+            {weeklyTargetsDraft ? (
+              <div style={{ display: "flex", gap: "8px" }}>
+                <button className="btn btn-primary" style={{ padding: "5px 12px", fontSize: "11px" }} onClick={saveWeeklyTargets}>Save</button>
+                <button className="btn btn-outline" style={{ padding: "5px 12px", fontSize: "11px" }} onClick={() => setWeeklyTargetsDraft(null)}>Cancel</button>
+              </div>
+            ) : <button onClick={() => setWeeklyTargetsDraft({ totalHours: wt.totalHours, bySubject: { ...wt.bySubject }, tests: wt.tests, chapters: wt.chapters })} style={{ background: "none", border: "none", color: "#5B6270", fontSize: "11px", cursor: "pointer", textDecoration: "underline" }}>Edit targets</button>}
+          </div>
+
+          <div style={{ marginTop: "10px" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "12px" }}>
+              <span style={{ color: "#7C8494" }}>Total hours</span>
+              {weeklyTargetsDraft ? <input type="number" min="1" value={draft.totalHours} onChange={(e) => setWeeklyTargetsDraft({ ...draft, totalHours: Number(e.target.value) || 0 })} style={{ width: "70px" }} /> : <span className="mono" style={{ color: "#37E6B4" }}>{Math.round(thisWeekHours)}h / {draft.totalHours}h</span>}
+            </div>
+            {!weeklyTargetsDraft && <div className="bar-track" style={{ marginTop: "4px" }}><div className="bar-fill" style={{ width: `${totalPct}%`, background: "#37E6B4" }} /></div>}
+          </div>
+
+          <div style={{ marginTop: "14px", display: "flex", flexDirection: "column", gap: "8px" }}>
+            {["Physics", "Chemistry", "Biology"].map((s) => {
+              const target = draft.bySubject?.[s] || 0;
+              const actualH = (subjectTotalsWeek[s] || 0) / 3600000;
+              const pct = target ? Math.min(100, Math.round((actualH / target) * 100)) : 0;
+              return (
+                <div key={s}>
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: "12px" }}>
+                    <span style={{ color: SUBJECT_COLOR[s] }}>{s}</span>
+                    {weeklyTargetsDraft ? <input type="number" min="0" value={draft.bySubject?.[s] || 0} onChange={(e) => setWeeklyTargetsDraft({ ...draft, bySubject: { ...draft.bySubject, [s]: Number(e.target.value) || 0 } })} style={{ width: "60px" }} /> : <span className="mono" style={{ color: "#7C8494" }}>{actualH.toFixed(1)}h / {target}h</span>}
+                  </div>
+                  {!weeklyTargetsDraft && <div className="bar-track" style={{ marginTop: "3px" }}><div className="bar-fill" style={{ width: `${pct}%`, background: SUBJECT_COLOR[s] }} /></div>}
+                </div>
+              );
+            })}
+          </div>
+
+          <div style={{ marginTop: "14px", display: "flex", gap: "22px", flexWrap: "wrap" }}>
+            <div>
+              <div style={{ fontSize: "11px", color: "#7C8494" }}>Tests this week</div>
+              {weeklyTargetsDraft ? <input type="number" min="0" value={draft.tests} onChange={(e) => setWeeklyTargetsDraft({ ...draft, tests: Number(e.target.value) || 0 })} style={{ width: "60px", marginTop: "3px" }} /> : <div className="mono" style={{ fontSize: "16px", fontWeight: 700, color: weekTestsCount >= draft.tests ? "#37E6B4" : "#EDEFF3" }}>{weekTestsCount}/{draft.tests}</div>}
+            </div>
+            <div>
+              <div style={{ fontSize: "11px", color: "#7C8494" }}>Chapters touched</div>
+              {weeklyTargetsDraft ? <input type="number" min="0" value={draft.chapters} onChange={(e) => setWeeklyTargetsDraft({ ...draft, chapters: Number(e.target.value) || 0 })} style={{ width: "60px", marginTop: "3px" }} /> : <div className="mono" style={{ fontSize: "16px", fontWeight: 700, color: weekChaptersTouched >= draft.chapters ? "#37E6B4" : "#EDEFF3" }}>{weekChaptersTouched}/{draft.chapters}</div>}
+            </div>
+          </div>
+        </div>
+
+        <div className="card">
+          <div className="eyebrow">This week vs last week</div>
+          <div style={{ display: "flex", gap: "24px", flexWrap: "wrap", marginTop: "8px" }}>
+            <div><div className="mono" style={{ fontSize: "20px", fontWeight: 700 }}>{formatDuration(thisWeekMs)}</div><div style={{ color: "#7C8494", fontSize: "11px", marginTop: "2px" }}>this week</div></div>
+            <div><div className="mono" style={{ fontSize: "20px", fontWeight: 700, color: "#7C8494" }}>{formatDuration(lastWeekMs)}</div><div style={{ color: "#7C8494", fontSize: "11px", marginTop: "2px" }}>last week</div></div>
+            {weekDeltaPct !== null && <div><div className="mono" style={{ fontSize: "20px", fontWeight: 700, color: weekDeltaPct >= 0 ? "#37E6B4" : "#F0607A" }}>{weekDeltaPct >= 0 ? "+" : ""}{weekDeltaPct}%</div><div style={{ color: "#7C8494", fontSize: "11px", marginTop: "2px" }}>change</div></div>}
+          </div>
+          <div style={{ marginTop: "18px" }}>
+            <div className="eyebrow" style={{ marginBottom: "8px" }}>Last 8 weeks</div>
+            <div style={{ display: "flex", alignItems: "flex-end", gap: "6px", height: "60px" }}>
+              {last8Weeks.map((w, i) => (
+                <div key={w.key} style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", gap: "4px" }}>
+                  <div style={{ width: "100%", height: "44px", display: "flex", alignItems: "flex-end" }}><div style={{ width: "100%", height: `${(w.ms / weekMax) * 100}%`, minHeight: w.ms > 0 ? "3px" : 0, background: i === last8Weeks.length - 1 ? "#37E6B4" : "#242A34", borderRadius: "3px 3px 0 0" }} /></div>
+                  <div style={{ fontSize: "9px", color: "#5B6270" }}>{i === last8Weeks.length - 1 ? "Now" : `-${last8Weeks.length - 1 - i}w`}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div style={{ marginTop: "16px", display: "flex", gap: "22px", flexWrap: "wrap" }}>
+            <div><div className="mono" style={{ fontSize: "16px", fontWeight: 700 }}>{daysStudiedThisWeek}/7</div><div style={{ color: "#7C8494", fontSize: "11px" }}>days studied</div></div>
+            {bestDayThisWeek && <div><div className="mono" style={{ fontSize: "16px", fontWeight: 700, color: "#37E6B4" }}>{formatDuration(bestDayMs)}</div><div style={{ color: "#7C8494", fontSize: "11px" }}>best day — {dateLabel(bestDayThisWeek)}</div></div>}
+          </div>
+        </div>
+
+        <div className="card">
+          <div className="eyebrow" style={{ marginBottom: "10px" }}>Last 6 months</div>
+          <div style={{ display: "flex", alignItems: "flex-end", gap: "8px", height: "60px" }}>
+            {last6Months.map((m, i) => (
+              <div key={m.key} style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", gap: "4px" }}>
+                <div style={{ width: "100%", height: "44px", display: "flex", alignItems: "flex-end" }}><div style={{ width: "100%", height: `${(m.ms / monthMax) * 100}%`, minHeight: m.ms > 0 ? "3px" : 0, background: i === last6Months.length - 1 ? "#37E6B4" : "#242A34", borderRadius: "3px 3px 0 0" }} /></div>
+                <div style={{ fontSize: "9px", color: "#5B6270" }}>{monthLabel(m.key)}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="card">
+          <div className="eyebrow" style={{ marginBottom: "10px" }}>This week by subject</div>
+          {SUBJECTS.map((s) => (
+            <div key={s} style={{ marginBottom: "8px" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: "12px", marginBottom: "3px" }}><span style={{ color: subjectColor(s, data.customSubjects) }}>{s}</span><span className="mono" style={{ color: "#7C8494" }}>{formatDuration(subjectTotalsWeek[s])}</span></div>
+              <div className="bar-track"><div className="bar-fill" style={{ width: `${(subjectTotalsWeek[s] / weekSubjectMax) * 100}%`, background: subjectColor(s, data.customSubjects) }} /></div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  function renderHistoryTab() {
+    return (
+      <div className="card">
+        <div className="eyebrow" style={{ marginBottom: "10px" }}>History</div>
+        {historyDates.length === 0 && <div style={{ color: "#7C8494", fontSize: "13px" }}>No sessions logged yet — your first Stop will start the log.</div>}
+        {historyDates.map((key) => {
+          const sessions = data.logs[key] || [];
+          const isRest = !!(data.restDays && data.restDays[key]);
+          const reflection = data.reflections && data.reflections[key];
+          const dayTotal = sessions.reduce((a, s) => a + s.totalMs, 0);
+          const isOpen = historyOpenDate === key;
+          const isToday = key === dayKey;
+          return (
+            <div key={key} style={{ borderBottom: "1px solid #1C212B", padding: "10px 0", background: isToday ? "#37E6B40A" : "transparent", borderRadius: isToday ? "8px" : 0 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", cursor: sessions.length ? "pointer" : "default" }} onClick={() => sessions.length && setHistoryOpenDate(isOpen ? null : key)}>
+                <span style={{ fontSize: "13px", fontWeight: 500 }}>{isToday ? "Today" : dateLabel(key)}{isRest && <span className="subject-chip" style={{ background: "#6FA8FF22", color: "#6FA8FF", marginLeft: "8px" }}>Rest day</span>}</span>
+                {sessions.length > 0 && <span className="mono" style={{ fontSize: "13px", color: "#7C8494" }}>{formatDuration(dayTotal)} · {sessions.length} session{sessions.length === 1 ? "" : "s"}</span>}
+              </div>
+              {isOpen && (
+                <div style={{ marginTop: "10px", display: "flex", flexDirection: "column", gap: "10px" }}>
+                  {reflection && <div style={{ fontSize: "12px", color: "#7C8494", fontStyle: "italic", background: "#0D0F13", border: "1px solid #1C212B", borderRadius: "8px", padding: "8px 10px" }}>"{reflection}"</div>}
+                  {sessions.map((s) => (
+                    <div key={s.id} style={{ background: "#0D0F13", border: "1px solid #1C212B", borderRadius: "8px", padding: "10px 12px" }}>
+                      {editingSession && editingSession.id === s.id ? (
+                        <div>
+                          <div style={{ display: "flex", gap: "8px", marginBottom: "8px" }}>
+                            <input type="number" min="0" value={editingSession.hours} onChange={(e) => setEditingSession({ ...editingSession, hours: e.target.value })} style={{ width: "60px" }} /> <span style={{ alignSelf: "center", fontSize: "12px", color: "#7C8494" }}>h</span>
+                            <input type="number" min="0" max="59" value={editingSession.minutes} onChange={(e) => setEditingSession({ ...editingSession, minutes: e.target.value })} style={{ width: "60px" }} /> <span style={{ alignSelf: "center", fontSize: "12px", color: "#7C8494" }}>m</span>
+                          </div>
+                          <textarea value={editingSession.description} onChange={(e) => setEditingSession({ ...editingSession, description: e.target.value })} rows={2} style={{ width: "100%", marginBottom: "8px" }} />
+                          <div style={{ display: "flex", gap: "8px" }}>
+                            <button className="btn btn-primary" style={{ padding: "6px 12px", fontSize: "12px" }} onClick={saveEditSession}>Save</button>
+                            <button className="btn btn-outline" style={{ padding: "6px 12px", fontSize: "12px" }} onClick={() => setEditingSession(null)}>Cancel</button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div>
+                          <div style={{ display: "flex", justifyContent: "space-between", fontSize: "12px", color: "#7C8494" }}>
+                            <span>{new Date(s.startedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
+                            <span style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                              <span className="mono">{formatDuration(s.totalMs)}</span>
+                              <button onClick={() => startEditSession(key, s)} style={{ background: "none", border: "none", color: "#6FA8FF", cursor: "pointer", fontSize: "11px", padding: 0 }}>Edit</button>
+                              <button onClick={() => requestDeleteSession(key, s.id)} className="x-btn">×</button>
+                            </span>
+                          </div>
+                          {s.description && <div style={{ fontSize: "13px", marginTop: "6px", color: "#DADFE7" }}>{s.description}</div>}
+                          <div style={{ display: "flex", gap: "6px", marginTop: "8px", flexWrap: "wrap" }}>
+                            {Object.entries(s.subjectTotals || {}).map(([subj, ms]) => <span key={subj} className="subject-chip" style={{ background: subjectColor(subj, data.customSubjects) + "22", color: subjectColor(subj, data.customSubjects) }}>{subj} · {formatDuration(ms)}</span>)}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
+  const confirmModalEl = confirmModal && (
+    <div className="modal-overlay" onClick={closeConfirm}>
+      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+        <div style={{ fontWeight: 700, marginBottom: "8px" }}>{confirmModal.title}</div>
+        <div style={{ fontSize: "13px", color: "#7C8494", marginBottom: "16px" }}>{confirmModal.message}</div>
+        <div style={{ display: "flex", gap: "10px" }}>
+          <button className={confirmModal.danger ? "btn btn-danger" : "btn btn-primary"} style={{ flex: 1 }} onClick={confirmModal.onConfirm}>{confirmModal.confirmLabel}</button>
+          <button className="btn btn-outline" style={{ flex: 1 }} onClick={closeConfirm}>Cancel</button>
+        </div>
+      </div>
+    </div>
+  );
+  const toastStack = toasts.length > 0 && (
+    <div className="toast-stack">{toasts.map((t) => <div key={t.id} className={`toast${t.type === "error" ? " toast-error" : ""}`}>{t.message}</div>)}</div>
+  );
+  const recoveryModalEl = recoveryDraft && (
+    <div className="modal-overlay">
+      <div className="modal-card">
+        <div style={{ fontWeight: 700, marginBottom: "8px" }}>Unsaved session found</div>
+        <div style={{ fontSize: "13px", color: "#7C8494", marginBottom: "16px" }}>
+          The app closed while a session was running — {formatDuration(recoveryDraft.elapsedMs)} logged, started {dateLabel(new Date(recoveryDraft.startedAt).toLocaleDateString("en-CA"))} at {new Date(recoveryDraft.startedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}. Restore it so you can save it properly?
+        </div>
+        <div style={{ display: "flex", gap: "10px" }}>
+          <button className="btn btn-primary" style={{ flex: 1 }} onClick={restoreDraft}>Restore</button>
+          <button className="btn btn-outline" style={{ flex: 1 }} onClick={discardRecoveryDraft}>Discard</button>
+        </div>
+      </div>
+    </div>
+  );
+
+  const recallCheckModalEl = recallCheckPrompt && (
+    <div className="modal-overlay" onClick={() => setRecallCheckPrompt(null)}>
+      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+        <div style={{ fontWeight: 700, marginBottom: "6px" }}>Quick check</div>
+        <div style={{ fontSize: "13px", color: "#7C8494", marginBottom: "16px" }}>
+          Before marking <b style={{ color: "#EDEFF3" }}>{recallCheckPrompt.ch}</b> done — did you close the book and try to recall it from memory, or mainly reread it? Closed-book recall is what actually builds retention; rereading mostly just feels productive.
+        </div>
+        <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+          <button className="btn btn-primary" onClick={() => confirmChapterCompleted(recallCheckPrompt.subj, recallCheckPrompt.ch, true)}>Recalled it from memory ✓</button>
+          <button className="btn btn-outline" onClick={() => confirmChapterCompleted(recallCheckPrompt.subj, recallCheckPrompt.ch, false)}>Mainly reread — mark anyway</button>
+        </div>
+      </div>
+    </div>
+  );
+
+  const revisionPromptModalEl = revisionPrompt && (
+    <div className="modal-overlay" onClick={() => setRevisionPrompt(null)}>
+      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+        <div style={{ fontWeight: 700, marginBottom: "6px" }}>How did that recall go?</div>
+        <div style={{ fontSize: "13px", color: "#7C8494", marginBottom: "16px" }}>
+          <b style={{ color: "#EDEFF3" }}>{revisionPrompt.ch}</b> — be honest, this decides when it comes back.
+        </div>
+        <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+          <button className="btn btn-outline" style={{ borderColor: "#F0607A55", color: "#F0607A" }} onClick={() => applyRevisionOutcome(revisionPrompt.subj, revisionPrompt.ch, "struggled")}>Struggled — barely recalled it</button>
+          <button className="btn btn-outline" style={{ borderColor: "#6FA8FF55", color: "#6FA8FF" }} onClick={() => applyRevisionOutcome(revisionPrompt.subj, revisionPrompt.ch, "ok")}>OK — got most of it</button>
+          <button className="btn btn-primary" onClick={() => applyRevisionOutcome(revisionPrompt.subj, revisionPrompt.ch, "nailed")}>Nailed it — cold recall, no peeking</button>
+        </div>
+      </div>
+    </div>
+  );
+
+  if (focusMode) {
+    return (
+      <div style={{ background: "#08090B", minHeight: "100vh", color: "#EDEFF3", fontFamily: "'IBM Plex Sans', sans-serif" }}>
+        <style>{globalCss}</style>
+        <div className="focus-wrap">
+          <button className="btn btn-outline" onClick={() => setFocusMode(false)} style={{ position: "absolute", top: "16px", right: "16px" }}>Exit</button>
+          <div className="eyebrow">Days to NEET (May 1) · {daysLeft}</div>
+          <div className={`mono${running && goalPct > 15 ? " thump" : ""}`} style={{ fontSize: "clamp(48px, 14vw, 96px)", fontWeight: 700, marginTop: "18px", animationName: running && goalPct > 15 ? "thump" : "none", animationDuration: `${pulseDuration}s`, animationTimingFunction: "ease-in-out", animationIterationCount: "infinite", color: running && goalPct >= 60 ? pulseColor : "#EDEFF3", transition: "color 0.6s ease" }}>
+            {clock.h}:{clock.m}:{clock.s}<span style={{ fontSize: "0.4em", color: "#7C8494" }}>.{clock.ms}</span>
+          </div>
+          <div style={{ maxWidth: "420px", width: "100%" }}><EcgWidget size="big" running={running} pulseColor={pulseColor} pulseDuration={pulseDuration} goalPct={goalPct} /></div>
+          {!pendingSession && (
+            <div style={{ display: "flex", gap: "10px", justifyContent: "center", flexWrap: "wrap", marginTop: "14px" }}>
+              <button className="btn btn-primary" onClick={handleStartPause}>{running ? "Pause" : elapsedMs > 0 ? "Resume" : "Start"}</button>
+              <button className="btn btn-outline" onClick={handleLap} disabled={!running}>Lap</button>
+              <button className="btn btn-amber" onClick={handleStop} disabled={elapsedMs <= 0}>Stop</button>
+              <button className="btn btn-danger" onClick={requestReset} disabled={running || elapsedMs <= 0}>Reset</button>
+            </div>
+          )}
+          <div className="eyebrow" style={{ marginTop: "18px" }}>Today: {formatDuration(todaysTotalMs)} of {data.settings?.dailyGoalHours ?? 6}h goal</div>
+          {pendingSession && (
+            <div style={{ marginTop: "18px", maxWidth: "420px", width: "100%" }}>
+              <div className="eyebrow" style={{ marginBottom: "8px" }}>Session logged — {formatDuration(pendingSession.totalMs)}. Add a description.</div>
+              <textarea autoFocus value={description} onChange={(e) => setDescription(e.target.value)} rows={3} style={{ width: "100%", resize: "vertical" }} />
+              <div style={{ display: "flex", gap: "10px", marginTop: "10px", justifyContent: "center" }}>
+                <button className="btn btn-primary" onClick={confirmSave}>Save</button>
+                <button className="btn btn-outline" onClick={discardSession}>Discard</button>
+              </div>
+            </div>
+          )}
+          {confirmModalEl}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ background: "#08090B", minHeight: "100vh", color: "#EDEFF3", fontFamily: "'IBM Plex Sans', sans-serif", paddingBottom: "92px", ...rotateStyle }}>
+      <style>{globalCss}</style>
+      <div className="app-wrap">
+        <div className="top-bar">
+          <div>
+            <div className="brand-row"><span className="brand-mark" /><span className="brand-name">NEET 2027</span></div>
+            <div style={{ fontSize: "12px", color: "#7C8494", marginTop: "2px" }}>Iggi's Prep Log</div>
+          </div>
+          <div style={{ textAlign: "right" }}>
+            <div className="mono" style={{ fontSize: "22px", fontWeight: 700, color: noMercyActive ? "#F0607A" : "#37E6B4" }}>{daysLeft}</div>
+            <div style={{ fontSize: "10px", color: "#5B6270", textTransform: "uppercase", letterSpacing: "0.06em" }}>days to NEET</div>
+          </div>
+        </div>
+
+        <div key={activeTab} className="tab-fade">
+          {activeTab === "dashboard" && renderDashboardTab()}
+          {activeTab === "timer" && renderTimerTab()}
+          {activeTab === "exam" && renderExamTab()}
+          {activeTab === "chapters" && renderChaptersTab()}
+          {activeTab === "scores" && renderScoresTab()}
+          {activeTab === "weekly" && renderWeeklyTab()}
+          {activeTab === "history" && renderHistoryTab()}
+        </div>
+      </div>
+
+      <div className="tab-bar-wrap"><div className="tab-bar">
+        {TABS.map((t) => (
+          <button key={t.id} className={`tab-btn${activeTab === t.id ? " active" : ""}`} onClick={() => setActiveTab(t.id)}>
+            {ICONS[t.id](activeTab === t.id)}
+            <span>{t.label}</span>
+          </button>
+        ))}
+      </div></div>
+      {confirmModalEl}
+      {toastStack}
+      {recoveryModalEl}
+      {recallCheckModalEl}
+      {revisionPromptModalEl}
+    </div>
+  );
+}
+
+const globalCss = `
+  @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap');
+  * { box-sizing: border-box; }
+  html, body { overscroll-behavior-y: contain; }
+  .mono { font-family: 'IBM Plex Mono', monospace; font-variant-numeric: tabular-nums; }
+  .app-wrap { max-width: 720px; margin: 0 auto; padding: 0 16px; }
+  .eyebrow { font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: #6B7280; font-weight: 600; }
+  .top-bar { display: flex; justify-content: space-between; align-items: flex-start; padding: 18px 0 16px; }
+  .brand-row { display: flex; align-items: center; gap: 8px; }
+  .brand-mark { width: 9px; height: 9px; border-radius: 3px; background: linear-gradient(135deg, #37E6B4, #8B7CF6); }
+  .brand-name { font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: #9AA2B0; font-weight: 700; }
+
+  .card { background: linear-gradient(160deg, #12151B 0%, #0E1015 100%); border: 1px solid #1C212B; border-radius: 18px; padding: 18px; box-shadow: 0 6px 22px rgba(0,0,0,0.35); margin-top: 14px; }
+  .card:first-child { margin-top: 0; }
+  .hero-card { border-color: #232A36; }
+
+  .hero-panel { background: radial-gradient(120% 160% at 50% -10%, #1B2230 0%, #0E1015 60%); border: 1px solid #232A36; border-radius: 22px; padding: 26px 20px; text-align: center; box-shadow: 0 10px 34px rgba(0,0,0,0.4); }
+  .hero-ring-wrap { display: flex; justify-content: center; }
+  .hero-label { font-size: 11px; letter-spacing: 0.16em; color: #6B7280; font-weight: 700; margin-top: 10px; }
+  .hero-sub { font-size: 12px; color: #9AA2B0; margin-top: 4px; }
+  .hero-stats-row { display: flex; align-items: center; justify-content: center; gap: 14px; margin-top: 18px; }
+  .hero-stat { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+  .hero-stat .mono { font-size: 18px; font-weight: 700; color: #EDEFF3; }
+  .hero-stat span:last-child { font-size: 9.5px; color: #6B7280; text-transform: uppercase; letter-spacing: 0.04em; }
+  .hero-stat-divider { width: 1px; height: 22px; background: #232A36; }
+
+  .card-insight { background: linear-gradient(160deg, #12151B 0%, #0E1015 100%); border: 1px solid #1C212B; border-left-width: 3px; border-radius: 14px; padding: 16px; margin-top: 14px; }
+  .insight-head { display: flex; align-items: center; gap: 12px; }
+  .insight-icon { width: 30px; height: 30px; border-radius: 9px; display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 700; flex-shrink: 0; }
+  .insight-title { font-size: 13.5px; font-weight: 700; color: #EDEFF3; }
+  .insight-sub { font-size: 11px; color: #7C8494; margin-top: 1px; }
+  .revision-scroll { display: flex; gap: 8px; overflow-x: auto; margin-top: 12px; padding-bottom: 2px; }
+  .revision-pill { flex: 0 0 130px; background: #0D0F13; border: 1px solid #232A36; border-radius: 12px; padding: 10px; }
+
+  .pace-track { position: relative; width: 100%; height: 8px; background: #181D26; border-radius: 999px; overflow: visible; }
+  .pace-fill { height: 100%; border-radius: 999px; transition: width 0.5s ease; }
+  .pace-ideal-mark { position: absolute; top: -3px; width: 2px; height: 14px; background: #5B6270; z-index: 2; }
+
+  .btn { font-family: inherit; font-size: 14px; font-weight: 700; border-radius: 11px; padding: 12px 18px; border: none; cursor: pointer; transition: transform 0.08s ease, opacity 0.15s ease; }
+  .btn:active { transform: scale(0.96); }
+  .btn:disabled { opacity: 0.35; cursor: not-allowed; }
+  .btn-primary { background: linear-gradient(135deg, #37E6B4, #22C79E); color: #04140F; }
+  .btn-amber { background: #F5A85C; color: #1A1206; }
+  .btn-outline { background: transparent; color: #EDEFF3; border: 1px solid #2A3140; }
+  .btn-danger { background: transparent; color: #F0607A; border: 1px solid #422530; }
+  .chip-btn { background: #0D0F13; border: 1px solid #232A36; color: #B7BECC; border-radius: 999px; padding: 5px 12px; font-size: 12px; cursor: pointer; }
+  .chip-btn:active { transform: scale(0.96); }
+  .x-btn { background: none; border: none; color: #5B6270; cursor: pointer; font-size: 15px; padding: 0; }
+  input, select, textarea { font-family: inherit; background: #0D0F13; border: 1px solid #232A36; color: #EDEFF3; border-radius: 9px; padding: 9px 10px; font-size: 14px; }
+  input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px solid #37E6B4; outline-offset: 2px; }
+  .subject-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+  .notice { font-size: 13px; border-radius: 12px; padding: 10px 12px; }
+  .notice-amber { color: #F5A85C; background: #F5A85C14; border: 1px solid #F5A85C33; }
+  .lap-row { display: flex; justify-content: space-between; align-items: center; padding: 7px 0; font-size: 13px; border-bottom: 1px solid #1C212B; }
+  .legend-row { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 10px; align-items: center; }
+  .legend-item { display: flex; align-items: center; gap: 5px; font-size: 10.5px; color: #7C8494; }
+  .legend-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .chapter-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(48px, 1fr)); gap: 6px; margin-top: 10px; }
+  .chapter-tile { position: relative; height: 40px; border-radius: 10px; border: 1px solid; font-family: 'IBM Plex Mono', monospace; font-size: 11px; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; transition: transform 0.08s ease; }
+  .chapter-tile:active { transform: scale(0.93); }
+  .tile-dot { position: absolute; top: 3px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: #F5A85C; }
+  .tile-weight-dot { position: absolute; bottom: 3px; right: 3px; width: 5px; height: 5px; border-radius: 50%; }
+  .compare-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .compare-table th, .compare-table td { padding: 7px 10px; text-align: right; border-bottom: 1px solid #1C212B; }
+  .compare-table th:first-child, .compare-table td:first-child { text-align: left; color: #7C8494; }
+  .compare-table th { color: #5B6270; font-weight: 500; font-size: 11px; }
+  .total-row td { font-weight: 700; border-top: 1px solid #232A36; }
+  .ecg-wrap { position: relative; margin: 6px 0 2px; }
+  .pulse-ring { position: absolute; left: 50%; top: 50%; width: 90px; height: 90px; margin-left: -45px; margin-top: -45px; border-radius: 50%; animation: pulsering linear infinite; pointer-events: none; }
+  @keyframes pulsering { 0% { transform: scale(0.35); opacity: 0.5; } 70% { opacity: 0; } 100% { transform: scale(1.9); opacity: 0; } }
+  .ecg-box { width: 100%; overflow: hidden; position: relative; }
+  .ecg-track { display: flex; width: 200%; height: 100%; }
+  .ecg-track.running { animation-name: scroll; animation-timing-function: linear; animation-iteration-count: infinite; }
+  .ecg-track.idle-breathe { animation: breathe 6s ease-in-out infinite; }
+  @keyframes breathe { 0%, 100% { transform: scale(1); opacity: 0.55; } 50% { transform: scale(1.015); opacity: 0.85; } }
+  @media (prefers-reduced-motion: reduce) { .ecg-track.running, .ecg-track.idle-breathe, .pulse-ring { animation: none; } }
+  @keyframes scroll { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+  @keyframes thump { 0%, 100% { transform: scale(1); } 18% { transform: scale(1.035); } 36% { transform: scale(1); } }
+  @media (prefers-reduced-motion: reduce) { .thump { animation: none !important; } }
+  .celebrate-flash { position: absolute; inset: -18px; border-radius: 20px; pointer-events: none; animation: celebrate 2.6s ease-out; }
+  @keyframes celebrate { 0% { box-shadow: 0 0 0 rgba(55,230,180,0); } 15% { box-shadow: 0 0 60px rgba(55,230,180,0.5); } 100% { box-shadow: 0 0 0 rgba(55,230,180,0); } }
+  .bar-track { width: 100%; height: 8px; background: #181D26; border-radius: 999px; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 999px; transition: width 0.4s ease; }
+  .focus-wrap { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px; text-align: center; position: relative; }
+
+  .tab-bar-wrap { position: fixed; bottom: 0; left: 0; right: 0; display: flex; justify-content: center; padding: 0 14px calc(10px + env(safe-area-inset-bottom)); z-index: 50; pointer-events: none; }
+  .tab-bar { pointer-events: all; display: flex; gap: 2px; background: rgba(18,21,27,0.92); backdrop-filter: blur(14px); border: 1px solid #232A36; border-radius: 20px; padding: 6px; box-shadow: 0 10px 30px rgba(0,0,0,0.5); max-width: 520px; width: 100%; }
+  .tab-btn { flex: 1; background: none; border: none; color: #5B6270; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 8.8px; padding: 6px 1px; cursor: pointer; border-radius: 13px; transition: background 0.15s ease, color 0.15s ease; min-width: 0; }
+  .tab-btn.active { color: #37E6B4; background: #1A2029; }
+  .tab-fade { animation: tabIn 0.22s ease; }
+  @keyframes tabIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+  .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.65); display: flex; align-items: center; justify-content: center; z-index: 100; padding: 20px; }
+  .modal-card { background: #12151B; border: 1px solid #232A36; border-radius: 16px; padding: 20px; max-width: 340px; width: 100%; max-height: 80vh; overflow-y: auto; }
+  .toast-stack { position: fixed; bottom: 86px; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; z-index: 90; pointer-events: none; padding: 0 16px; }
+  .toast { background: #171B23; border: 1px solid #2A3140; color: #EDEFF3; font-size: 12.5px; padding: 9px 16px; border-radius: 999px; box-shadow: 0 4px 14px rgba(0,0,0,0.4); animation: toastIn 0.2s ease; }
+  .toast-error { border-color: #422530; color: #F0607A; }
+  @keyframes toastIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+`;
+
+const root = ReactDOM.createRoot(document.getElementById("root"));
+root.render(<App />);
+</script>
+<script>
+  var fsBtn = document.getElementById("native-fs-btn");
+  fsBtn.addEventListener("click", function () {
+    if (!document.fullscreenElement) { document.documentElement.requestFullscreen().catch(function () {}); }
+    else { document.exitFullscreen().catch(function () {}); }
+  });
+  document.addEventListener("fullscreenchange", function () {
+    fsBtn.textContent = document.fullscreenElement ? "×" : "⛶";
+  });
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", function () { navigator.serviceWorker.register("sw.js").catch(function () {}); });
+  }
+</script>
+</body>
+</html>
